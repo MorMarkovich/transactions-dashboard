@@ -32,8 +32,9 @@ from ..services.data_processor import (
     apply_unconditional_overrides, apply_ai_tool_override, derive_subcategory,
     apply_issuer_category, normalize_merchant, apply_trip_window_heuristic,
     compute_txn_keys, txn_fingerprint, locked_mask, apply_category_migration, foreign_card_mask,
-    drop_neutral_financing,
+    drop_neutral_financing, apply_refund_categories,
 )
+from ..services.transaction_amounts import detect_refunds, income_mask, refund_mask, spending_mask, spending_rows
 from ..core.constants import (
     CREDIT_CARD_PAYMENT_KEYWORDS, INTERNAL_TRANSFER_PATTERN, KEYWORD_TO_CATEGORY, EXACT_WORD_KEYWORDS,
     CATEGORY_ICONS, SUBCATEGORY_ICONS, get_subcategory_catalog,
@@ -457,6 +458,7 @@ def restore_session(body: RestoreSessionRequest):
             df = df.drop_duplicates(subset=dedup_cols, keep='first').reset_index(drop=True)
 
         duplicates_removed = original_count - len(df)
+        df['_is_refund'] = detect_refunds(df)
 
         # ── Auto-categorize "שונות" by description keywords ──────────
         ai_categorized: list[dict] = []  # merchant→category the AI resolved (returned for persistence)
@@ -495,11 +497,7 @@ def restore_session(body: RestoreSessionRequest):
             # Rows the catalog has no opinion on keep their stored category,
             # income rows are never touched, and user rules — applied below —
             # still win over everything.
-            expense_mask = (
-                df['סכום'] < 0 if 'סכום' in df.columns
-                else pd.Series(False, index=df.index)
-            )
-            eligible = misc_mask | expense_mask
+            eligible = misc_mask | spending_mask(df)
             catalog_known_mask = pd.Series(False, index=df.index)
             if eligible.any():
                 # Shrinking scan: each row stops at its first (= longest,
@@ -740,6 +738,8 @@ def restore_session(body: RestoreSessionRequest):
                 keys = compute_txn_keys(df)
                 for idx in df.index[keys.isin(notes_by_key)]:
                     df.at[idx, 'הערות'] = notes_by_key[keys.at[idx]]
+
+        apply_refund_categories(df)
 
         session_id = str(uuid.uuid4())
         _store_session(session_id, df)
@@ -1179,8 +1179,8 @@ def get_transactions(
     df_stats = drop_neutral_financing(df)
     total = len(df)
     total_amount = round(_sanitize(float(df_stats['סכום_מוחלט'].sum())), 2) if 'סכום_מוחלט' in df_stats.columns and len(df_stats) > 0 else 0
-    expense_count = int((df_stats['סכום'] < 0).sum()) if 'סכום' in df_stats.columns else 0
-    income_count = int((df_stats['סכום'] > 0).sum()) if 'סכום' in df_stats.columns else 0
+    expense_count = int(spending_mask(df_stats).sum())
+    income_count = int(income_mask(df_stats).sum())
     # Average over the same shell-excluded population that produced
     # total_amount: mixing an excluded numerator with an inclusive denominator
     # deflates the average whenever neutral shells are present.
@@ -1188,32 +1188,33 @@ def get_transactions(
     avg_transaction = round(_sanitize(total_amount / stats_count), 2) if stats_count > 0 else 0
 
     # Enhanced stats
-    expenses_df = df_stats[df_stats['סכום'] < 0] if 'סכום' in df_stats.columns else pd.DataFrame()
-    income_df = df_stats[df_stats['סכום'] > 0] if 'סכום' in df_stats.columns else pd.DataFrame()
-    total_expenses = round(_sanitize(float(expenses_df['סכום_מוחלט'].sum())), 2) if not expenses_df.empty and 'סכום_מוחלט' in expenses_df.columns else 0
+    expenses_df = spending_rows(df_stats)
+    income_df = df_stats.loc[income_mask(df_stats)]
+    total_expenses = round(_sanitize(float(expenses_df['_net_expense'].sum())), 2) if not expenses_df.empty and 'סכום_מוחלט' in expenses_df.columns else 0
     total_income = round(_sanitize(float(income_df['סכום'].sum())), 2) if not income_df.empty else 0
     # Median / average are for EXPENSES only, matching /trends and /budget
-    median_transaction = round(_sanitize(float(expenses_df['סכום_מוחלט'].median())), 2) if not expenses_df.empty and 'סכום_מוחלט' in expenses_df.columns else 0
+    median_transaction = round(_sanitize(float(expenses_df['_net_expense'].median())), 2) if not expenses_df.empty and 'סכום_מוחלט' in expenses_df.columns else 0
     if expense_count > 0:
         avg_transaction = round(_sanitize(total_expenses / expense_count), 2)
 
     # Max/min transactions
     max_transaction = None
     min_transaction = None
-    if not expenses_df.empty and 'סכום_מוחלט' in expenses_df.columns:
-        max_idx = expenses_df['סכום_מוחלט'].idxmax()
-        min_idx = expenses_df['סכום_מוחלט'].idxmin()
-        max_row = expenses_df.loc[max_idx]
-        min_row = expenses_df.loc[min_idx]
+    charges = expenses_df.loc[expenses_df['_net_expense'] > 0]
+    if not charges.empty and 'סכום_מוחלט' in charges.columns:
+        max_idx = charges['סכום_מוחלט'].idxmax()
+        min_idx = charges['סכום_מוחלט'].idxmin()
+        max_row = charges.loc[max_idx]
+        min_row = charges.loc[min_idx]
         max_transaction = {"description": str(max_row.get('תיאור', '')), "amount": round(_sanitize(float(max_row['סכום_מוחלט'])), 2)}
         min_transaction = {"description": str(min_row.get('תיאור', '')), "amount": round(_sanitize(float(min_row['סכום_מוחלט'])), 2)}
 
     # Category breakdown (all categories, sorted by total desc)
     category_breakdown = []
     if 'קטגוריה' in df.columns and 'סכום_מוחלט' in df.columns and not expenses_df.empty:
-        cat_group = expenses_df.groupby('קטגוריה')['סכום_מוחלט'].agg(['sum', 'count']).reset_index()
+        cat_group = expenses_df.groupby('קטגוריה')['_net_expense'].agg(['sum', 'count']).reset_index()
         cat_group = cat_group.sort_values('sum', ascending=False)
-        cat_total = expenses_df['סכום_מוחלט'].sum()  # share of ALL filtered expenses
+        cat_total = expenses_df['_net_expense'].sum()  # share of ALL filtered expenses
         for _, row in cat_group.iterrows():
             category_breakdown.append({
                 "name": str(row['קטגוריה']),
@@ -1235,6 +1236,7 @@ def get_transactions(
     start = (page - 1) * page_size
     end = start + page_size
     df_page = df.iloc[start:end]
+    df_page = df_page.assign(_is_refund=refund_mask(df_page))
 
     # Convert to dict with full JSON safety (NaT, Timestamp, numpy scalars, NaN/Inf)
     transactions = [
@@ -1325,8 +1327,8 @@ def get_session_files(sessionId: str = Query(...)):
 
     files = []
     for name, group in df.groupby('_source_file'):
-        expenses = group[group['סכום'] < 0] if 'סכום' in group.columns else pd.DataFrame()
-        income = group[group['סכום'] > 0] if 'סכום' in group.columns else pd.DataFrame()
+        expenses = spending_rows(group)
+        income = group.loc[income_mask(group)]
         date_from = None
         date_to = None
         if 'תאריך' in group.columns:
@@ -1339,7 +1341,7 @@ def get_session_files(sessionId: str = Query(...)):
             "transaction_count": len(group),
             "expense_count": len(expenses),
             "income_count": len(income),
-            "total_expenses": round(_sanitize(float(expenses['סכום_מוחלט'].sum())), 2) if not expenses.empty and 'סכום_מוחלט' in expenses.columns else 0,
+            "total_expenses": round(_sanitize(float(expenses['_net_expense'].sum())), 2),
             "total_income": round(_sanitize(float(income['סכום'].sum())), 2) if not income.empty else 0,
             "date_from": date_from,
             "date_to": date_to,
@@ -1415,26 +1417,29 @@ def get_session_info(sessionId: str = Query(...)):
             billing_date_to = _to_json_safe(valid_b.max())
 
     # Expense / income split
-    expenses = df[df['סכום'] < 0] if 'סכום' in df.columns else pd.DataFrame()
-    income = df[df['סכום'] > 0] if 'סכום' in df.columns else pd.DataFrame()
-    total_expenses = round(_sanitize(float(expenses['סכום_מוחלט'].sum())), 2) if not expenses.empty and 'סכום_מוחלט' in expenses.columns else 0
+    expenses = spending_rows(df)
+    income = df.loc[income_mask(df)]
+    total_expenses = round(_sanitize(float(expenses['_net_expense'].sum())), 2)
     total_income = round(_sanitize(float(income['סכום'].sum())), 2) if not income.empty else 0
 
     # Categories with counts
     categories = []
     if 'קטגוריה' in df.columns and 'סכום_מוחלט' in df.columns:
-        cat_group = df.groupby('קטגוריה').agg(
+        cat_group = df.assign(
+            _net_expense=-df['סכום'].where(spending_mask(df), 0),
+            _income=df['סכום'].where(income_mask(df), 0),
+        ).groupby('קטגוריה').agg(
             count=('סכום', 'size'),
-            expense_total=('סכום_מוחלט', lambda x: round(float(x[df.loc[x.index, 'סכום'] < 0].sum()), 2) if (df.loc[x.index, 'סכום'] < 0).any() else 0),
-            income_total=('סכום', lambda x: round(float(x[x > 0].sum()), 2) if (x > 0).any() else 0),
+            expense_total=('_net_expense', 'sum'),
+            income_total=('_income', 'sum'),
         ).reset_index()
         cat_group = cat_group.sort_values('expense_total', ascending=False)
         for _, row in cat_group.iterrows():
             categories.append({
                 "name": str(row['קטגוריה']),
                 "count": int(row['count']),
-                "expense_total": _sanitize(row['expense_total']),
-                "income_total": _sanitize(row['income_total']),
+                "expense_total": round(_sanitize(float(row['expense_total'])), 2),
+                "income_total": round(_sanitize(float(row['income_total'])), 2),
             })
 
     # Months in data
@@ -1968,20 +1973,20 @@ def get_metrics(sessionId: str = Query(...)):
     
     df = sessions[sessionId]
     df = drop_neutral_financing(df)
-    expenses = df[df['סכום'] < 0]
-    income = df[df['סכום'] > 0]
+    expenses = spending_rows(df)
+    income = df.loc[income_mask(df)]
 
     total_transactions = len(expenses)
-    total_expenses = abs(expenses['סכום'].sum()) if len(expenses) > 0 else 0
+    total_expenses = expenses['_net_expense'].sum()
     total_income = income['סכום'].sum() if len(income) > 0 else 0
-    average_transaction = expenses['סכום_מוחלט'].mean() if not expenses.empty else 0
+    average_transaction = expenses['_net_expense'].mean() if not expenses.empty else 0
 
     # Calculate trend (based on expenses only)
     trend = None
     if len(expenses) > 10:
         mid = len(expenses) // 2
-        first_half_avg = expenses.iloc[:mid]['סכום_מוחלט'].mean()
-        second_half_avg = expenses.iloc[mid:]['סכום_מוחלט'].mean()
+        first_half_avg = expenses.iloc[:mid]['_net_expense'].mean()
+        second_half_avg = expenses.iloc[mid:]['_net_expense'].mean()
         if first_half_avg > 0:
             trend_pct = ((second_half_avg - first_half_avg) / first_half_avg) * 100
             trend = 'up' if trend_pct > 0 else 'down'
@@ -2220,7 +2225,7 @@ def _to_json_safe(val):
 
 def _transaction_details(row: pd.Series) -> dict:
     fields = ('id', 'תאריך', 'תאריך_חיוב', 'תיאור', 'קטגוריה', 'קטגוריה_משנה',
-              'סכום', 'ארבע ספרות אחרונות', 'הערות', '_locked')
+              'סכום', 'ארבע ספרות אחרונות', 'הערות', '_locked', '_is_refund')
     return {key: _to_json_safe(row[key]) for key in fields if key in row}
 
 
@@ -2233,14 +2238,14 @@ def get_donut_v2(sessionId: str = Query(...)):
 
     df = sessions[sessionId]
     df = drop_neutral_financing(df)
-    expenses = df[df['סכום'] < 0].copy()
+    expenses = spending_rows(df)
 
     if expenses.empty:
         return {"categories": [], "total": 0}
 
     cat_totals = (
         expenses
-        .groupby('קטגוריה')['סכום_מוחלט']
+        .groupby('קטגוריה')['_net_expense']
         .sum()
         .sort_values(ascending=False)
     )
@@ -2252,7 +2257,7 @@ def get_donut_v2(sessionId: str = Query(...)):
         {"name": str(name), "value": round(_sanitize(val), 2)}
         for name, val in top.items()
     ]
-    if other > 0:
+    if other != 0:
         categories.append({"name": "אחר", "value": round(float(other), 2)})
 
     total = round(_sanitize(float(cat_totals.sum())), 2)
@@ -2274,7 +2279,7 @@ def get_income_analysis(
         raise HTTPException(status_code=404, detail="Session not found")
     df = sessions[sessionId].copy()
     df = drop_neutral_financing(df)
-    income = df[df['סכום'] > 0].copy()
+    income = df.loc[income_mask(df)].copy()
     empty = {"transactions": [], "total": 0, "count": 0, "average": 0, "months": [], "sources": [], "categories": []}
     if income.empty:
         return empty
@@ -2327,7 +2332,7 @@ def get_income_sources(sessionId: str = Query(...)):
 
     df = sessions[sessionId]
     df = drop_neutral_financing(df)
-    income = df[df['סכום'] > 0].copy()
+    income = df.loc[income_mask(df)].copy()
     if income.empty:
         return {"sources": [], "total": 0}
 
@@ -2367,7 +2372,7 @@ def get_category_snapshot(
 
     df = sessions[sessionId]
     df = drop_neutral_financing(df)
-    expenses = df[df['סכום'] < 0].copy()
+    expenses = spending_rows(df)
 
     # Shift-aware month attribution (billing basis falls back to the canonical
     # חודש for rows without a billing date) — keeps the snapshot consistent with
@@ -2398,8 +2403,8 @@ def get_category_snapshot(
         expenses
         .groupby('קטגוריה')
         .agg(
-            total=('סכום_מוחלט', 'sum'),
-            count=('סכום_מוחלט', 'size'),
+            total=('_net_expense', 'sum'),
+            count=('_net_expense', 'size'),
         )
         .sort_values('total', ascending=False)
     )
@@ -2419,7 +2424,7 @@ def get_category_snapshot(
     cat_month = (
         expenses
         .groupby(['קטגוריה', month_col])
-        .agg(month_total=('סכום_מוחלט', 'sum'))
+        .agg(month_total=('_net_expense', 'sum'))
         .reset_index()
     )
 
@@ -2427,7 +2432,7 @@ def get_category_snapshot(
     cat_merchant = (
         expenses
         .groupby(['קטגוריה', 'תיאור'])
-        .agg(merchant_total=('סכום_מוחלט', 'sum'))
+        .agg(merchant_total=('_net_expense', 'sum'))
         .reset_index()
     )
     top_merchants = (
@@ -2543,7 +2548,7 @@ def get_category_transactions(
         return {"transactions": [], "total": 0, "count": 0}
 
     # Filter by category + expenses
-    filtered = df[(df['קטגוריה'] == category) & (df['סכום'] < 0)]
+    filtered = spending_rows(df.loc[df['קטגוריה'] == category])
 
     # Filter by single month or date range (shift-aware month).
     if month:
@@ -2578,6 +2583,7 @@ def get_category_transactions(
             "ארבע ספרות אחרונות": _to_json_safe(row.get('ארבע ספרות אחרונות')),
             "סכום": _sanitize(round(float(row['סכום']), 2)),
             "סכום_מוחלט": _sanitize(round(float(row['סכום_מוחלט']), 2)),
+            "_is_refund": bool(row["_is_refund"]),
             "קטגוריה": str(row['קטגוריה']),
             "קטגוריה_משנה": (
                 str(row['קטגוריה_משנה'])
@@ -2594,7 +2600,7 @@ def get_category_transactions(
         for _, row in filtered.iterrows()
     ]
 
-    total = _sanitize(round(float(filtered['סכום_מוחלט'].sum()), 2))
+    total = _sanitize(round(float(filtered['_net_expense'].sum()), 2))
     return {"transactions": transactions, "total": total, "count": len(transactions)}
 
 
@@ -2615,7 +2621,7 @@ def get_category_merchants(
         return {"merchants": [], "total": 0}
 
     df['_month'] = _month_series(df, date_type)
-    filtered = df[(df['_month'] == month) & (df['קטגוריה'] == category) & (df['סכום'] < 0)]
+    filtered = spending_rows(df.loc[(df['_month'] == month) & (df['קטגוריה'] == category)])
 
     if filtered.empty:
         return {"merchants": [], "total": 0}
@@ -2624,8 +2630,8 @@ def get_category_merchants(
         filtered
         .groupby('תיאור')
         .agg(
-            total=('סכום_מוחלט', 'sum'),
-            count=('סכום_מוחלט', 'size'),
+            total=('_net_expense', 'sum'),
+            count=('_net_expense', 'size'),
         )
         .sort_values('total', ascending=False)
     )
@@ -2660,14 +2666,12 @@ def get_merchant_transactions(
     if df.empty:
         return {"transactions": [], "total": 0}
 
-    date_col = 'תאריך_חיוב' if (date_type == 'billing' and 'תאריך_חיוב' in df.columns) else 'תאריך'
-    df['_month'] = df[date_col].dt.strftime('%m/%Y')
-    filtered = df[
+    df['_month'] = _month_series(df, date_type)
+    filtered = spending_rows(df.loc[
         (df['_month'] == month) &
         (df['קטגוריה'] == category) &
-        (df['תיאור'] == merchant) &
-        (df['סכום'] < 0)
-    ]
+        (df['תיאור'] == merchant)
+    ])
 
     if filtered.empty:
         return {"transactions": [], "total": 0}
@@ -2680,12 +2684,13 @@ def get_merchant_transactions(
             "תיאור": str(row['תיאור']),
             "סכום": _sanitize(round(float(row['סכום']), 2)),
             "סכום_מוחלט": _sanitize(round(float(row['סכום_מוחלט']), 2)),
+            "_is_refund": bool(row["_is_refund"]),
             "קטגוריה": str(row['קטגוריה']),
         }
         for _, row in filtered.iterrows()
     ]
 
-    total = _sanitize(round(float(filtered['סכום_מוחלט'].sum()), 2))
+    total = _sanitize(round(float(filtered['_net_expense'].sum()), 2))
     return {"transactions": transactions, "total": total}
 
 
@@ -2708,9 +2713,8 @@ def get_monthly_v2(
     active = df.loc[df['סכום'] != 0].copy()
     active['_month'] = _month_series(active, date_type)
     active = active[active['_month'].notna() & (active['_month'] != '')]
-    debits = active[active['סכום'] < 0]
-    expenses = debits.groupby('_month')['סכום_מוחלט'].sum() if not debits.empty else pd.Series(dtype=float)
-    income = active[active['סכום'] > 0].groupby('_month')['סכום'].sum() if include_income else None
+    expenses = spending_rows(active).groupby('_month')['_net_expense'].sum()
+    income = active.loc[income_mask(active)].groupby('_month')['סכום'].sum() if include_income else None
     keys = expenses.index if income is None else expenses.index.union(income.index)
     months = []
     for month in sorted(keys, key=_month_key):
@@ -2740,14 +2744,14 @@ def get_weekday_v2(sessionId: str = Query(...)):
 
     df = sessions[sessionId]
     df = drop_neutral_financing(df)
-    expenses = df[df['סכום'] < 0].copy()
+    expenses = spending_rows(df)
 
     if expenses.empty:
         return {"days": []}
 
     weekday_totals = (
         expenses
-        .groupby('יום_בשבוע')['סכום_מוחלט']
+        .groupby('יום_בשבוע')['_net_expense']
         .sum()
     )
 
@@ -2798,7 +2802,7 @@ def get_merchants(
 
     df = sessions[sessionId]
     df = drop_neutral_financing(df)
-    expenses = df[df['סכום'] < 0].copy()
+    expenses = spending_rows(df)
 
     if expenses.empty:
         return {"merchants": []}
@@ -2820,9 +2824,9 @@ def get_merchants(
         expenses
         .groupby('_merchant_key')
         .agg(
-            total=('סכום_מוחלט', 'sum'),
-            count=('סכום_מוחלט', 'size'),
-            average=('סכום_מוחלט', 'mean'),
+            total=('_net_expense', 'sum'),
+            count=('_net_expense', 'size'),
+            average=('_net_expense', 'mean'),
         )
         .sort_values('total', ascending=False)
         .head(n)
@@ -2849,7 +2853,7 @@ def get_trend_stats(sessionId: str = Query(...)):
 
     df = sessions[sessionId]
     df = drop_neutral_financing(df)
-    expenses = df[df['סכום'] < 0].copy()
+    expenses = spending_rows(df)
 
     if expenses.empty:
         return {
@@ -2860,19 +2864,19 @@ def get_trend_stats(sessionId: str = Query(...)):
             "monthly": [],
         }
 
-    max_expense = round(_sanitize(expenses['סכום_מוחלט'].max()), 2)
-    median = round(_sanitize(expenses['סכום_מוחלט'].median()), 2)
+    max_expense = round(_sanitize(expenses['_net_expense'].clip(lower=0).max()), 2)
+    median = round(_sanitize(expenses['_net_expense'].median()), 2)
     transaction_count = int(len(expenses))
 
     # Daily average: total spend / number of unique days with transactions
     unique_days = expenses['תאריך'].dt.date.nunique()
-    daily_avg = round(_sanitize(expenses['סכום_מוחלט'].sum() / max(unique_days, 1)), 2)
+    daily_avg = round(_sanitize(expenses['_net_expense'].sum() / max(unique_days, 1)), 2)
 
     # Monthly totals with month-over-month change (sorted chronologically)
     expenses['month_period'] = expenses['תאריך'].dt.to_period('M')
     monthly_totals = (
         expenses
-        .groupby('month_period')['סכום_מוחלט']
+        .groupby('month_period')['_net_expense']
         .sum()
         .sort_index()
     )
@@ -2909,7 +2913,7 @@ def get_heatmap_v2(sessionId: str = Query(...)):
 
     df = sessions[sessionId]
     df = drop_neutral_financing(df)
-    expenses = df[df['סכום'] < 0].copy()
+    expenses = spending_rows(df)
 
     if expenses.empty:
         return {"categories": [], "months": [], "data": []}
@@ -2917,7 +2921,7 @@ def get_heatmap_v2(sessionId: str = Query(...)):
     expenses['month_period'] = expenses['תאריך'].dt.to_period('M')
     pivot = pd.pivot_table(
         expenses,
-        values='סכום_מוחלט',
+        values='_net_expense',
         index='קטגוריה',
         columns='month_period',
         aggfunc='sum',
@@ -2957,7 +2961,7 @@ def _cumulative_expenses(expenses: pd.DataFrame, month: str, date_type: str, tod
     # effective date is absent or disagrees with the persisted reporting month.
     if not pd.api.types.is_datetime64_any_dtype(dates) or not dates.dt.strftime('%m/%Y').eq(month).all():
         return None
-    daily = expenses['סכום_מוחלט'].groupby(dates.dt.day).sum()
+    daily = expenses['_net_expense'].groupby(dates.dt.day).sum()
     running = daily.reindex(range(1, elapsed_days + 1), fill_value=0).cumsum()
     return [round(_sanitize(float(amount)), 2) for amount in running]
 
@@ -2983,10 +2987,10 @@ def get_month_overview(
             "cumulative_expenses": _cumulative_expenses(month_df, month, date_type, today),
         }
 
-    expenses = month_df[month_df['סכום'] < 0]
-    income = month_df[month_df['סכום'] > 0]
+    expenses = spending_rows(month_df)
+    income = month_df.loc[income_mask(month_df)]
 
-    exp_by_cat = expenses.groupby('קטגוריה')['סכום_מוחלט'].sum()
+    exp_by_cat = expenses.groupby('קטגוריה')['_net_expense'].sum()
     inc_by_cat = income.groupby('קטגוריה')['סכום'].sum()
 
     all_cats = set(exp_by_cat.index) | set(inc_by_cat.index)
@@ -3003,7 +3007,7 @@ def get_month_overview(
     # Sort by expenses descending
     categories.sort(key=lambda x: x["expenses"], reverse=True)
 
-    total_expenses = round(_sanitize(float(expenses['סכום_מוחלט'].sum())), 2) if not expenses.empty else 0
+    total_expenses = round(_sanitize(float(expenses['_net_expense'].sum())), 2) if not expenses.empty else 0
     total_income = round(_sanitize(float(income['סכום'].sum())), 2) if not income.empty else 0
 
     return {
@@ -3029,7 +3033,7 @@ def get_industry_monthly(
 
     df = sessions[sessionId]
     df = drop_neutral_financing(df)
-    expenses = df[df['סכום'] < 0].copy()
+    expenses = spending_rows(df)
 
     if expenses.empty:
         return {"months": [], "series": []}
@@ -3041,14 +3045,14 @@ def get_industry_monthly(
     expenses['_month_period'] = pd.PeriodIndex(expenses['_month'].astype(str), freq='M')
 
     # Get top N categories by total spend, group the rest into "אחר"
-    cat_totals = expenses.groupby('קטגוריה')['סכום_מוחלט'].sum().sort_values(ascending=False)
+    cat_totals = expenses.groupby('קטגוריה')['_net_expense'].sum().sort_values(ascending=False)
     top_cats = [str(c) for c in cat_totals.head(top_n).index]
     other_cats = [str(c) for c in cat_totals.iloc[top_n:].index] if len(cat_totals) > top_n else []
 
     # Build pivot: rows=months, cols=categories
     pivot = pd.pivot_table(
         expenses,
-        values='סכום_מוחלט',
+        values='_net_expense',
         index='_month_period',
         columns='קטגוריה',
         aggfunc='sum',
@@ -3092,17 +3096,17 @@ def get_subcategory_monthly(
     df = drop_neutral_financing(df)
     if 'קטגוריה_משנה' not in df.columns:
         return {"months": [], "series": []}
-    expenses = df[(df['סכום'] < 0) & (df['קטגוריה'] == category)].copy()
+    expenses = spending_rows(df.loc[df['קטגוריה'] == category])
     expenses['קטגוריה_משנה'] = expenses['קטגוריה_משנה'].fillna('').astype(str).str.strip()
     expenses = expenses[expenses['קטגוריה_משנה'] != '']
     if expenses.empty:
         return {"months": [], "series": []}
     expenses['_month'] = _month_series(expenses, date_type)
     expenses = expenses[expenses['_month'] != '']
-    pivot = pd.pivot_table(expenses, values='סכום_מוחלט', index='_month', columns='קטגוריה_משנה', aggfunc='sum', fill_value=0)
+    pivot = pd.pivot_table(expenses, values='_net_expense', index='_month', columns='קטגוריה_משנה', aggfunc='sum', fill_value=0)
     month_order = sorted(pivot.index, key=lambda value: tuple(reversed(str(value).split('/'))))
     pivot = pivot.reindex(month_order)
-    totals = expenses.groupby('קטגוריה_משנה')['סכום_מוחלט'].sum().sort_values(ascending=False)
+    totals = expenses.groupby('קטגוריה_משנה')['_net_expense'].sum().sort_values(ascending=False)
     return {
         "months": [str(month) for month in pivot.index],
         "series": [
@@ -3131,7 +3135,7 @@ def get_category_monthly_comparison(
 
     df = sessions[sessionId]
     df = drop_neutral_financing(df)
-    expenses = df[df['סכום'] < 0].copy()
+    expenses = spending_rows(df)
     empty = {"months": [], "categories": [], "month_totals": {}, "grand_total": 0}
     if expenses.empty:
         return empty
@@ -3145,15 +3149,15 @@ def get_category_monthly_comparison(
     months = sorted(expenses['_month'].unique(), key=_month_key)
 
     # (category, month) → total, and month → total
-    cat_month = expenses.groupby(['קטגוריה', '_month'])['סכום_מוחלט'].sum().to_dict()
-    month_totals_series = expenses.groupby('_month')['סכום_מוחלט'].sum()
+    cat_month = expenses.groupby(['קטגוריה', '_month'])['_net_expense'].sum().to_dict()
+    month_totals_series = expenses.groupby('_month')['_net_expense'].sum()
     month_totals = {
         m: round(_sanitize(float(month_totals_series.get(m, 0.0))), 2) for m in months
     }
-    grand_total = round(_sanitize(float(expenses['סכום_מוחלט'].sum())), 2)
+    grand_total = round(_sanitize(float(expenses['_net_expense'].sum())), 2)
 
     # Categories sorted by total spend (desc)
-    cat_totals = expenses.groupby('קטגוריה')['סכום_מוחלט'].sum().sort_values(ascending=False)
+    cat_totals = expenses.groupby('קטגוריה')['_net_expense'].sum().sort_values(ascending=False)
 
     categories = []
     for cat_name, cat_total_val in cat_totals.items():
@@ -3294,7 +3298,7 @@ def get_spending_forecast(sessionId: str = Query(...)):
     if df.empty:
         return {"forecast_amount": 0, "confidence": "low", "trend_direction": "stable", "monthly_data": [], "avg_monthly": 0}
 
-    expenses = df[df["סכום"] < 0].copy()
+    expenses = spending_rows(df)
     if expenses.empty:
         return {"forecast_amount": 0, "confidence": "low", "trend_direction": "stable", "monthly_data": [], "avg_monthly": 0}
 
@@ -3302,7 +3306,7 @@ def get_spending_forecast(sessionId: str = Query(...)):
     expenses = expenses.dropna(subset=["date"])
     expenses["month_key"] = expenses["date"].dt.to_period("M")
 
-    monthly = expenses.groupby("month_key")["סכום"].sum().abs().reset_index()
+    monthly = expenses.groupby("month_key")["_net_expense"].sum().reset_index()
     monthly.columns = ["month", "amount"]
     monthly = monthly.sort_values("month")
     # Only COMPLETE calendar months feed the average/trend: the current month is partial and
@@ -3395,20 +3399,21 @@ def get_weekly_summary(sessionId: str = Query(...)):
     last_week_start = this_week_start - pd.Timedelta(days=7)
     last_week_end = this_week_start - pd.Timedelta(days=1)
 
-    this_week = df_copy[(df_copy["date"] >= this_week_start) & (df_copy["date"] <= max_date) & (df_copy["סכום"] < 0)]
-    last_week = df_copy[(df_copy["date"] >= last_week_start) & (df_copy["date"] <= last_week_end) & (df_copy["סכום"] < 0)]
+    df_copy = spending_rows(df_copy)
+    this_week = df_copy[(df_copy["date"] >= this_week_start) & (df_copy["date"] <= max_date)]
+    last_week = df_copy[(df_copy["date"] >= last_week_start) & (df_copy["date"] <= last_week_end)]
 
     def week_summary(week_df):
         if week_df.empty:
             return {"total": 0, "count": 0, "top_category": ""}
-        total = abs(week_df["סכום"].sum())
+        total = week_df["_net_expense"].sum()
         
         total = float(total)
 
         count = len(week_df)
         top_cat = ""
         if "קטגוריה" in week_df.columns:
-            cats = week_df.groupby("קטגוריה")["סכום"].sum().abs()
+            cats = week_df.groupby("קטגוריה")["_net_expense"].sum()
             if not cats.empty:
                 top_cat = str(cats.idxmax())
         return {
@@ -3443,7 +3448,7 @@ def get_spending_velocity(sessionId: str = Query(...)):
     if df.empty:
         return {"daily_avg": 0, "rolling_7day": 0, "rolling_30day": 0, "daily_data": []}
 
-    expenses = df[df["סכום"] < 0].copy()
+    expenses = spending_rows(df)
     if expenses.empty:
         return {"daily_avg": 0, "rolling_7day": 0, "rolling_30day": 0, "daily_data": []}
 
@@ -3455,7 +3460,7 @@ def get_spending_velocity(sessionId: str = Query(...)):
     expenses = expenses[expenses["date"] <= today + pd.Timedelta(days=1) - pd.Timedelta(seconds=1)]
     if expenses.empty:
         return {"daily_avg": 0, "rolling_7day": 0, "rolling_30day": 0, "daily_data": []}
-    daily = expenses.groupby(expenses["date"].dt.normalize())["סכום"].sum().abs()
+    daily = expenses.groupby(expenses["date"].dt.normalize())["_net_expense"].sum()
     full_range = pd.date_range(daily.index.min(), min(today, max(daily.index.max(), today)), freq="D")
     daily = daily.reindex(full_range, fill_value=0.0).sort_index()
     daily.index = [d.date() for d in daily.index]

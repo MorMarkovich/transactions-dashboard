@@ -45,8 +45,8 @@ export default function SpendingAlerts({
     const result: Alert[] = []
 
     // High spending alert
-    if (metrics && Math.abs(metrics.total_expenses) > Math.abs(metrics.total_income) && metrics.total_income > 0) {
-      const overspend = Math.abs(metrics.total_expenses) - metrics.total_income
+    if (metrics && metrics.total_expenses > metrics.total_income && metrics.total_income > 0) {
+      const overspend = metrics.total_expenses - metrics.total_income
       result.push({
         id: 'overspend',
         type: 'danger',
@@ -94,13 +94,13 @@ export default function SpendingAlerts({
       })
 
     // High average transaction
-    if (metrics && Math.abs(metrics.average_transaction) > 500) {
+    if (metrics && metrics.average_transaction > 500) {
       result.push({
         id: 'high-avg',
         type: 'info',
         icon: <DollarSign size={18} />,
         title: 'ממוצע עסקה גבוה',
-        description: `הממוצע שלך ${formatCurrency(Math.abs(metrics.average_transaction))} לעסקה`,
+        description: `הממוצע שלך ${formatCurrency(metrics.average_transaction)} לעסקה`,
       })
     }
 

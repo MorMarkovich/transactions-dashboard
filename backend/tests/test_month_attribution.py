@@ -7,9 +7,12 @@ the wrong month and per-month savings rates stop making sense.
 """
 import pandas as pd
 import pytest
+from fastapi.testclient import TestClient
+
+from app.main import app
 
 from app.api.routes import (
-    sessions, get_month_overview, get_monthly_v2, _month_series, _month_key,
+    sessions, get_month_overview, get_monthly_v2, _month_series, _month_key, _remove_session,
 )
 
 
@@ -78,3 +81,64 @@ def test_month_series_falls_back_when_column_missing():
 
 def test_month_key_sorts_chronologically():
     assert sorted(['12/2025', '01/2026', '03/2025'], key=_month_key) == ['03/2025', '12/2025', '01/2026']
+
+
+def test_restored_refunds_offset_the_original_category_in_the_credit_month():
+    category = 'ציוד לדוגמה'
+    charge = {
+        'תאריך': '2026-05-12', 'תאריך_חיוב': '2026-05-19',
+        'תיאור': 'ארזית לדוגמה', 'סכום': -100,
+        'קטגוריה': category, 'קטגוריה_משנה': 'ציוד',
+    }
+    card_refund = {
+        'תאריך': '2026-06-01', 'תאריך_חיוב': '2026-07-02',
+        'תיאור': 'ארזית לדוגמה', 'סכום': 30, 'קטגוריה': 'שונות',
+    }
+    bank_refund = {
+        'תאריך': '2026-06-03', 'תיאור': 'זיכוי ארזית לדוגמה', 'סכום': 20,
+        'קטגוריה': 'שונות', '_is_bank_row': True,
+    }
+    salary = {
+        'תאריך': '2026-06-01', 'תאריך_חיוב': '2026-06-01',
+        'תיאור': 'ישראכרט מש משכורת', 'סכום': 1000, 'קטגוריה': 'שונות',
+    }
+    bank_transfer = {
+        'תאריך': '2026-06-03', 'תיאור': 'זיכוי העברה נכנסת', 'סכום': 200,
+        'קטגוריה': 'שונות', '_is_bank_row': True,
+    }
+    with TestClient(app) as client:
+        restored = client.post('/api/restore-session', json={
+            'transactions': [charge, card_refund, bank_refund, salary, bank_transfer],
+            'custom_categories': [category],
+        })
+        assert restored.status_code == 200
+        session_id = restored.json()['session_id']
+        params = {'sessionId': session_id}
+        try:
+            metrics = client.get('/api/metrics', params=params).json()
+            assert metrics['total_expenses'] == 50
+            assert metrics['total_income'] == 1200
+            assert client.get('/api/charts/v2/income-sources', params=params).json()['total'] == 1200
+
+            june = client.get('/api/charts/v2/month-overview', params={**params, 'month': '06/2026'}).json()
+            july = client.get('/api/charts/v2/month-overview', params={
+                **params, 'month': '07/2026', 'date_type': 'billing',
+            }).json()
+            assert june['total_expenses'] == -50
+            assert july['total_expenses'] == -30
+            june_categories = {row['name']: row for row in june['categories']}
+            assert june_categories[category] == {'name': category, 'expenses': -50, 'income': 0}
+
+            assert june['cumulative_expenses'][:4] == [-30, -30, -50, -50]
+            income = client.get('/api/income-analysis', params=params).json()
+            assert income['total'] == 1200
+            assert income['count'] == 2
+
+            detail = client.get('/api/charts/v2/category-transactions', params={
+                **params, 'category': category, 'month': '06/2026',
+            }).json()
+            assert detail['total'] == -50
+            assert len(detail['transactions']) == 2
+            assert all(row['_is_refund'] and row['קטגוריה_משנה'] == 'ציוד' for row in detail['transactions'])
+        finally:
+            _remove_session(session_id)

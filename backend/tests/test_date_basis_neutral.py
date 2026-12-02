@@ -90,11 +90,11 @@ def test_billing_basis_keeps_card_rows_in_billing_month(client):
 def test_spending_pace_stops_at_local_today_and_preserves_short_months():
     expenses = pd.DataFrame({
         'תאריך': pd.to_datetime(['2024-03-01', '2024-03-18', '2024-03-19']),
-        'סכום_מוחלט': [7.25, 10.50, 200],
+        '_net_expense': [7.25, -10.50, 200],
     })
     today = date(2024, 3, 18)
     pace = routes._cumulative_expenses(expenses, '03/2024', 'transaction', today)
-    assert pace == [7.25] * 17 + [17.75]
+    assert pace == [7.25] * 17 + [-3.25]
     assert routes._cumulative_expenses(expenses.iloc[:0], '02/2024', 'transaction', today) == [0] * 29
     assert routes._cumulative_expenses(expenses.iloc[:0], '04/2024', 'transaction', today) == []
 
@@ -117,7 +117,7 @@ def test_month_overview_uses_israel_midnight_for_billing_pace(client, monkeypatc
 def test_spending_pace_does_not_invent_day_for_legacy_month_attribution(legacy_date):
     expenses = pd.DataFrame({
         'תאריך': pd.Series([legacy_date], dtype='datetime64[ns]'),
-        'סכום_מוחלט': [100],
+        '_net_expense': [100],
     })
     assert routes._cumulative_expenses(expenses, '03/2024', 'billing', date(2024, 4, 1)) is None
 

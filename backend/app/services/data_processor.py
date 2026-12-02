@@ -15,6 +15,7 @@ from ..core.constants import (
     CATEGORY_MIGRATION, CATEGORY_PAIR_MIGRATION, migrate_category,
     FINANCING_CATEGORY, FINANCING_MOVEMENT_RULES,
 )
+from .transaction_amounts import REFUND_PATTERN, detect_refunds, refund_mask
 from .ai_categorizer import categorize_transactions
 from .category_rules import manual_rule_mask
 
@@ -278,6 +279,52 @@ def locked_mask(df: pd.DataFrame) -> pd.Series:
     return pd.Series(False, index=df.index)
 
 
+def apply_refund_categories(df: pd.DataFrame) -> None:
+    """Use the original charge's classification when it can be resolved."""
+    from .bit_classification import is_generic_bit
+
+    required = {'סכום', 'תאריך', 'תיאור', 'קטגוריה', 'קטגוריה_משנה'}
+    if not required.issubset(df.columns):
+        return
+    refunds = refund_mask(df) & ~locked_mask(df)
+    if "_manual_rule" in df:
+        refunds &= ~df["_manual_rule"].eq(True)
+    if not refunds.any():
+        return
+
+    def merchant(description):
+        key = REFUND_PATTERN.sub(' ', normalize_merchant(description))
+        return re.sub(r'\s+', ' ', key).strip(' .:–-')
+
+    origin_fields = ('_owner', '_source_file', 'ארבע ספרות אחרונות')
+    charges_by_merchant = {}
+    for charge in df.loc[(df['סכום'] < 0) & ~financing_movement_mask(df)].to_dict('records'):
+        key = merchant(charge['תיאור'])
+        if key and key != 'לא ידוע' and not is_generic_bit(key):
+            charges_by_merchant.setdefault(key, []).append(charge)
+
+    for idx, refund in df.loc[refunds].iterrows():
+        candidates = [
+            charge for charge in charges_by_merchant.get(merchant(refund['תיאור']), [])
+            if charge['תאריך'] <= refund['תאריך']
+            and all(
+                pd.isna(charge.get(field)) or not charge.get(field)
+                or pd.isna(refund.get(field)) or not refund.get(field)
+                or str(charge[field]) == str(refund[field])
+                for field in origin_fields
+            )
+        ]
+        exact = [c for c in candidates if round(-c['סכום'], 2) == round(refund['סכום'], 2)]
+        classifications = {
+            (c['קטגוריה'], c['קטגוריה_משנה'] if pd.notna(c['קטגוריה_משנה']) else '')
+            for c in exact or candidates
+        }
+        if len(classifications) == 1:
+            category, subcategory = classifications.pop()
+            if category and category != 'שונות':
+                df.loc[idx, ['קטגוריה', 'קטגוריה_משנה']] = [category, subcategory]
+
+
 def apply_issuer_category(df: pd.DataFrame) -> int:
     """Fill שונות rows from the card company's own classification (ענף_מקור).
 
@@ -496,7 +543,7 @@ def process_data(df: pd.DataFrame, date_col: str, amount_col: str, desc_col: str
     
     # המרת סכומים חיוביים לשליליים (הוצאות) - רק אם רוב הערכים חיוביים
     # לא מבצעים המרה בדוחות עו"ש (זכות/חובה) כי הסימן כבר נכון
-    is_bank_statement = 'זכות/חובה' in str(amount_col)
+    is_bank_statement = 'זכות/חובה' in amount_col_clean or billing_date_col == 'יום ערך'
 
     # A billing-date column is the strongest possible signal that this is
     # a credit-card file — bank statements (עו"ש) do not have one. When
@@ -504,7 +551,10 @@ def process_data(df: pd.DataFrame, date_col: str, amount_col: str, desc_col: str
     # mixed-sign distribution), which can misidentify a CC file that
     # happens to contain a couple of refund rows and would then leave
     # every expense row with the wrong sign.
-    is_credit_card_file = bool(billing_date_col and billing_date_col in result.columns)
+    card_charge_column = amount_col_clean in {'סכום חיוב', 'סכום עסקה מקורי'}
+    is_credit_card_file = not is_bank_statement and (
+        card_charge_column or bool(billing_date_col and billing_date_col in result.columns)
+    )
 
     # Also detect bank statements by presence of known income keywords
     # (salary, etc.) that should stay positive.  If we see them it means
@@ -546,7 +596,7 @@ def process_data(df: pd.DataFrame, date_col: str, amount_col: str, desc_col: str
     non_zero = non_zero[non_zero != 0]
     if not is_bank_statement and len(non_zero) > 0:
         positive_ratio = (non_zero > 0).sum() / len(non_zero)
-        if positive_ratio > 0.8:  # אם יותר מ-80% חיוביים - אלה הוצאות
+        if card_charge_column or positive_ratio > 0.8:
             negative_ratio = (non_zero < 0).sum() / len(non_zero)
             if not is_credit_card_file and negative_ratio >= 0.03:
                 # סימנים לא חד-משמעיים: רוב חיובי כמו כרטיס אשראי עם מיעוט
@@ -558,22 +608,17 @@ def process_data(df: pd.DataFrame, date_col: str, amount_col: str, desc_col: str
                     'לייצוא מכרטיס אשראי ודאו שהקובץ כולל עמודת תאריך חיוב; '
                     'לדוח עו"ש העלו קובץ עם עמודות זכות וחובה נפרדות או עמודת סכום חתומה.'
                 )
-            # Remember which rows were originally negative (credits/refunds/income)
-            originally_negative = result['סכום'] < 0
-            # Flip positive amounts to negative (expenses)
-            result.loc[~originally_negative, 'סכום'] = -result.loc[~originally_negative, 'סכום'].abs()
-            # Flip originally negative amounts to positive (income/refunds)
-            result.loc[originally_negative, 'סכום'] = result.loc[originally_negative, 'סכום'].abs()
+            result['סכום'] = -result['סכום']
 
     # After sign-flipping, ensure known income descriptions stay positive.
     # This catches cases where a credit-card file's sign-flip incorrectly
     # turned salary/income rows negative.
     if desc_col in result.columns:
         _desc_for_income = result[desc_col].astype(str).str.lower()
-        _all_income_kw = _income_keywords + ['החזר', 'refund', 'זיכוי']
         _income_desc_mask = _desc_for_income.str.contains(
-            '|'.join(_all_income_kw), na=False,
+            '|'.join(_income_keywords), na=False,
         )
+        _income_desc_mask &= ~_desc_for_income.str.contains(REFUND_PATTERN)
         # Only fix rows that are negative but should be income
         _wrong_sign = _income_desc_mask & (result['סכום'] < 0)
         if _wrong_sign.any():
@@ -729,6 +774,9 @@ def process_data(df: pd.DataFrame, date_col: str, amount_col: str, desc_col: str
         # Keep an empty id column for schema consistency
         result['id'] = pd.Series(dtype='int64')
     
+    result['_is_refund'] = detect_refunds(result)
+    apply_refund_categories(result)
+
     # Replace NaN and Infinity with None to ensure valid JSON serialization
     result = result.replace([np.inf, -np.inf], None)
     result = result.where(pd.notnull(result), None)

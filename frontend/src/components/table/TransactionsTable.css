@@ -165,3 +165,8 @@
 .transaction-table-edit:focus-visible {
   background: var(--glass-bg-hover);
 }
+
+.transaction-refund-label {
+  margin-inline-start: 0.5rem;
+  color: var(--text-secondary);
+}

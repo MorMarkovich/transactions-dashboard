@@ -28,12 +28,19 @@ def test_cc_file_with_few_refunds_still_flips_signs():
 
     # 48 expense rows must now be NEGATIVE (got flipped from source positive)
     expense_count = (processed['סכום'] < 0).sum()
-    income_count = (processed['סכום'] > 0).sum()
     assert expense_count == 48, (
         f"Expected 48 expense (negative) rows, got {expense_count}. "
         f"Sign-flip likely skipped because the file was misidentified as a bank statement."
     )
-    assert income_count == 2, f"Expected 2 income (positive) refund rows, got {income_count}"
+    assert processed.loc[processed['_is_refund'], 'סכום'].tolist() == [4221.15, 500.0]
+
+
+def test_card_export_with_only_a_refund():
+    rows = [{'תאריך': '2026-05-01', 'סכום חיוב': -25, 'שם בית העסק': 'שופרסל'}]
+    processed = process_data(pd.DataFrame(rows), 'תאריך', 'סכום חיוב', 'שם בית העסק', None)
+    assert processed['סכום'].tolist() == [25]
+    assert processed['_is_refund'].tolist() == [True]
+
 
 
 def test_bank_statement_keeps_original_signs():

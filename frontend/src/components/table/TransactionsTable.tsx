@@ -33,7 +33,7 @@ const TableRow = memo(function TableRow({
   showBillingDate?: boolean
 }) {
   const amount = tx.סכום
-  const isPositive = amount > 0
+  const amountColor = tx._is_refund ? 'var(--text-primary)' : amount > 0 ? 'var(--success)' : 'var(--danger)'
 
   return (
     <tr
@@ -56,7 +56,7 @@ const TableRow = memo(function TableRow({
             : <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>לא זמין</span>}
         </td>
       )}
-      <td>{tx.תיאור}</td>
+      <td>{tx.תיאור}{tx._is_refund && <small className="transaction-refund-label">זיכוי</small>}</td>
       <td className="col-category">
         <span style={{ marginLeft: '6px' }}>
           {get_icon(tx.קטגוריה)}
@@ -79,10 +79,10 @@ const TableRow = memo(function TableRow({
       <td
         className="col-amount"
         style={{
-          color: isPositive ? 'var(--success)' : 'var(--danger)',
+          color: amountColor,
         }}
       >
-        {formatCurrency(amount)}
+        {formatCurrency(amount, tx._is_refund)}
       </td>
     </tr>
   )
@@ -98,7 +98,7 @@ const MobileTransactionCard = memo(function MobileTransactionCard({
   showBillingDate?: boolean
 }) {
   const amount = tx.סכום
-  const isPositive = amount > 0
+  const amountColor = tx._is_refund ? 'var(--text-primary)' : amount > 0 ? 'var(--success)' : 'var(--danger)'
 
   return (
     <div className="transaction-mobile-card">
@@ -107,11 +107,12 @@ const MobileTransactionCard = memo(function MobileTransactionCard({
         <div className="transaction-mobile-main">
           <div className="transaction-mobile-title-row">
             <span className="transaction-mobile-title">{tx.תיאור}</span>
-            <span className="transaction-mobile-amount" style={{ color: isPositive ? 'var(--success)' : 'var(--danger)' }}>
-              {formatCurrency(amount)}
+            <span className="transaction-mobile-amount" style={{ color: amountColor }}>
+              {formatCurrency(amount, tx._is_refund)}
             </span>
           </div>
           <div className="transaction-mobile-meta">
+            {tx._is_refund && <span>זיכוי</span>}
             <span>{formatDate(tx.תאריך)}</span>
             {showBillingDate && <>
               <span aria-hidden="true">·</span>

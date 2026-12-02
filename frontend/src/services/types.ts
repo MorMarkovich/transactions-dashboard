@@ -7,6 +7,7 @@ export interface Transaction {
   תיאור: string;
   קטגוריה: string;
   קטגוריה_משנה?: string;
+  _is_refund?: boolean;
   סכום: number;
   סכום_מוחלט?: number;
   חודש?: string;

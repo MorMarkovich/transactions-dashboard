@@ -278,7 +278,7 @@ export default function CategoryTransactionsDrawer({
     const empty = bySub.get('') ? [['', bySub.get('')!] as [string, Transaction[]]] : []
     return [...named, ...empty].map(([sub, items]) => ({
       sub,
-      total: items.reduce((sum, tx) => sum + Math.abs(tx.סכום), 0),
+      total: items.reduce((sum, tx) => sum - tx.סכום, 0),
       items: [...items].sort(sortFn),
     }))
   }, [visibleTransactions, sortAsc])
@@ -689,7 +689,8 @@ export default function CategoryTransactionsDrawer({
                                 direction: 'ltr',
                               }}
                             >
-                              {formatCurrency(tx.סכום)}
+                              {tx._is_refund && <small>זיכוי </small>}
+                              {formatCurrency(tx.סכום, tx._is_refund)}
                             </span>
                             {canEdit && !selectMode && (
                               <button

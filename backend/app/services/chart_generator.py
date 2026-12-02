@@ -4,12 +4,15 @@ Chart generation functions using Plotly
 import pandas as pd
 import plotly.graph_objects as go
 
+from .transaction_amounts import spending_rows
+
 
 def create_donut_chart(df: pd.DataFrame) -> dict:
     """גרף דונאט מקצועי עם gradient colors"""
-    expenses = df[df['סכום'] < 0].copy()
-    cat_data = expenses.groupby('קטגוריה')['סכום_מוחלט'].sum().reset_index()
-    cat_data = cat_data.sort_values('סכום_מוחלט', ascending=False)
+    expenses = spending_rows(df)
+    cat_data = expenses.groupby('קטגוריה')['_net_expense'].sum().reset_index()
+    total = cat_data['_net_expense'].sum()
+    cat_data = cat_data[cat_data['_net_expense'] > 0].sort_values('_net_expense', ascending=False)
 
     if cat_data.empty:
         return {
@@ -31,18 +34,16 @@ def create_donut_chart(df: pd.DataFrame) -> dict:
     # הצגת 10 קטגוריות מובילות + "אחר"
     if len(cat_data) > 10:
         top = cat_data.head(10).copy()
-        other_sum = cat_data.iloc[10:]['סכום_מוחלט'].sum()
-        other = pd.DataFrame([{'קטגוריה': 'אחר', 'סכום_מוחלט': other_sum}])
+        other_sum = cat_data.iloc[10:]['_net_expense'].sum()
+        other = pd.DataFrame([{'קטגוריה': 'אחר', '_net_expense': other_sum}])
         cat_data = pd.concat([top, other], ignore_index=True)
     
     # צבעי gradient מקצועיים
     premium_colors = ['#667eea', '#38ef7d', '#f5576c', '#4facfe', '#fa709a', '#b794f4', '#f6ad55', '#68d391', '#fc8181', '#63b3ed', '#a0aec0']
     
-    total = cat_data['סכום_מוחלט'].sum()
-    
     fig = go.Figure(data=[go.Pie(
         labels=cat_data['קטגוריה'],
-        values=cat_data['סכום_מוחלט'],
+        values=cat_data['_net_expense'],
         hole=0.7,
         marker=dict(
             colors=premium_colors[:len(cat_data)],
@@ -99,7 +100,7 @@ def create_donut_chart(df: pd.DataFrame) -> dict:
 
 def create_monthly_bars(df: pd.DataFrame) -> dict:
     """גרף עמודות חודשי עם gradient"""
-    expenses = df[df['סכום'] < 0].copy()
+    expenses = spending_rows(df)
     
     if expenses.empty:
         return {
@@ -118,7 +119,7 @@ def create_monthly_bars(df: pd.DataFrame) -> dict:
             }
         }
     
-    monthly = expenses.groupby(['חודש']).agg({'סכום_מוחלט': 'sum', 'תאריך': 'first'}).reset_index()
+    monthly = expenses.groupby(['חודש']).agg({'_net_expense': 'sum', 'תאריך': 'first'}).reset_index()
     monthly = monthly.sort_values('תאריך')
     
     # Gradient colors for bars
@@ -127,7 +128,7 @@ def create_monthly_bars(df: pd.DataFrame) -> dict:
     
     fig = go.Figure(data=[go.Bar(
         x=monthly['חודש'],
-        y=monthly['סכום_מוחלט'],
+        y=monthly['_net_expense'],
         marker=dict(
             color=colors,
             line=dict(color='rgba(102, 126, 234, 0.8)', width=1),
@@ -172,7 +173,7 @@ def create_monthly_bars(df: pd.DataFrame) -> dict:
 def create_weekday_chart(df: pd.DataFrame) -> dict:
     """גרף ימים בשבוע עם צבעים מותאמים"""
     days_heb = ['ראשון', 'שני', 'שלישי', 'רביעי', 'חמישי', 'שישי', 'שבת']
-    expenses = df[df['סכום'] < 0].copy()
+    expenses = spending_rows(df)
     
     if expenses.empty:
         return {
@@ -191,7 +192,7 @@ def create_weekday_chart(df: pd.DataFrame) -> dict:
             }
         }
     
-    daily = expenses.groupby('יום_בשבוע')['סכום_מוחלט'].sum().reset_index()
+    daily = expenses.groupby('יום_בשבוע')['_net_expense'].sum().reset_index()
     daily['יום'] = daily['יום_בשבוע'].apply(lambda x: days_heb[x] if x < 7 else '')
     
     # Purple gradient
@@ -199,7 +200,7 @@ def create_weekday_chart(df: pd.DataFrame) -> dict:
     
     fig = go.Figure(data=[go.Bar(
         x=daily['יום'],
-        y=daily['סכום_מוחלט'],
+        y=daily['_net_expense'],
         marker=dict(
             color=[colors[int(d)] for d in daily['יום_בשבוע']],
             line=dict(color='rgba(167, 139, 250, 0.5)', width=1),
