@@ -32,7 +32,7 @@ from ..services.data_processor import (
     apply_unconditional_overrides, apply_ai_tool_override, derive_subcategory,
     apply_issuer_category, normalize_merchant, apply_trip_window_heuristic,
     compute_txn_keys, txn_fingerprint, locked_mask, apply_category_migration, foreign_card_mask,
-    drop_neutral_financing, apply_refund_categories,
+    drop_neutral_financing, match_refunds,
 )
 from ..services.transaction_amounts import detect_refunds, income_mask, refund_mask, spending_mask, spending_rows
 from ..core.constants import (
@@ -739,7 +739,7 @@ def restore_session(body: RestoreSessionRequest):
                 for idx in df.index[keys.isin(notes_by_key)]:
                     df.at[idx, 'הערות'] = notes_by_key[keys.at[idx]]
 
-        apply_refund_categories(df)
+        match_refunds(df)
 
         session_id = str(uuid.uuid4())
         _store_session(session_id, df)
@@ -2225,7 +2225,7 @@ def _to_json_safe(val):
 
 def _transaction_details(row: pd.Series) -> dict:
     fields = ('id', 'תאריך', 'תאריך_חיוב', 'תיאור', 'קטגוריה', 'קטגוריה_משנה',
-              'סכום', 'ארבע ספרות אחרונות', 'הערות', '_locked', '_is_refund')
+              'סכום', 'ארבע ספרות אחרונות', 'הערות', '_locked', '_is_refund', '_refund_charge')
     return {key: _to_json_safe(row[key]) for key in fields if key in row}
 
 
@@ -2584,6 +2584,7 @@ def get_category_transactions(
             "סכום": _sanitize(round(float(row['סכום']), 2)),
             "סכום_מוחלט": _sanitize(round(float(row['סכום_מוחלט']), 2)),
             "_is_refund": bool(row["_is_refund"]),
+            "_refund_charge": _to_json_safe(row.get('_refund_charge')),
             "קטגוריה": str(row['קטגוריה']),
             "קטגוריה_משנה": (
                 str(row['קטגוריה_משנה'])
@@ -2685,6 +2686,7 @@ def get_merchant_transactions(
             "סכום": _sanitize(round(float(row['סכום']), 2)),
             "סכום_מוחלט": _sanitize(round(float(row['סכום_מוחלט']), 2)),
             "_is_refund": bool(row["_is_refund"]),
+            "_refund_charge": _to_json_safe(row.get('_refund_charge')),
             "קטגוריה": str(row['קטגוריה']),
         }
         for _, row in filtered.iterrows()

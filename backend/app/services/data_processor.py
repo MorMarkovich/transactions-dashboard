@@ -3,6 +3,8 @@ Data processing and cleaning functions
 """
 import hashlib
 import re
+from dataclasses import dataclass
+from datetime import date
 import pandas as pd
 import numpy as np
 from typing import Optional
@@ -15,7 +17,7 @@ from ..core.constants import (
     CATEGORY_MIGRATION, CATEGORY_PAIR_MIGRATION, migrate_category,
     FINANCING_CATEGORY, FINANCING_MOVEMENT_RULES,
 )
-from .transaction_amounts import REFUND_PATTERN, detect_refunds, refund_mask
+from .transaction_amounts import REFUND_PATTERN, detect_refunds, non_refund_credit_mask, refund_mask
 from .ai_categorizer import categorize_transactions
 from .category_rules import manual_rule_mask
 
@@ -279,50 +281,89 @@ def locked_mask(df: pd.DataFrame) -> pd.Series:
     return pd.Series(False, index=df.index)
 
 
-def apply_refund_categories(df: pd.DataFrame) -> None:
-    """Use the original charge's classification when it can be resolved."""
-    from .bit_classification import is_generic_bit
+@dataclass
+class _RefundCharge:
+    index: int
+    day: date
+    amount: int
+    remaining: int
+    origin: tuple[str, ...]
 
-    required = {'סכום', 'תאריך', 'תיאור', 'קטגוריה', 'קטגוריה_משנה'}
+
+def match_refunds(df: pd.DataFrame) -> None:
+    """Match merchant credits to individual charges using transaction dates."""
+    from .bit_classification import bit_transfer_mask, is_generic_bit
+
+    df['_refund_charge'] = None
+    required = {'סכום', 'תאריך', 'תיאור'}
     if not required.issubset(df.columns):
         return
-    refunds = refund_mask(df) & ~locked_mask(df)
-    if "_manual_rule" in df:
-        refunds &= ~df["_manual_rule"].eq(True)
-    if not refunds.any():
+    descriptions = df['תיאור'].fillna('').astype(str)
+    eligible = df['תאריך'].notna() & np.isfinite(df['סכום']) & ~bit_transfer_mask(descriptions)
+    eligible &= ~financing_movement_mask(df)
+    credits = df.loc[eligible & (df['סכום'] > 0) & ~non_refund_credit_mask(descriptions)].sort_values('תאריך', kind='stable')
+    if credits.empty:
         return
 
-    def merchant(description):
+    def merchant(description: str) -> str:
         key = REFUND_PATTERN.sub(' ', normalize_merchant(description))
         return re.sub(r'\s+', ' ', key).strip(' .:–-')
 
-    origin_fields = ('_owner', '_source_file', 'ארבע ספרות אחרונות')
-    charges_by_merchant = {}
-    for charge in df.loc[(df['סכום'] < 0) & ~financing_movement_mask(df)].to_dict('records'):
-        key = merchant(charge['תיאור'])
-        if key and key != 'לא ידוע' and not is_generic_bit(key):
-            charges_by_merchant.setdefault(key, []).append(charge)
+    origin_fields = ('_owner', 'ארבע ספרות אחרונות', '_provider', '_source_file')
 
-    for idx, refund in df.loc[refunds].iterrows():
-        candidates = [
-            charge for charge in charges_by_merchant.get(merchant(refund['תיאור']), [])
-            if charge['תאריך'] <= refund['תאריך']
-            and all(
-                pd.isna(charge.get(field)) or not charge.get(field)
-                or pd.isna(refund.get(field)) or not refund.get(field)
-                or str(charge[field]) == str(refund[field])
-                for field in origin_fields
-            )
-        ]
-        exact = [c for c in candidates if round(-c['סכום'], 2) == round(refund['סכום'], 2)]
-        classifications = {
-            (c['קטגוריה'], c['קטגוריה_משנה'] if pd.notna(c['קטגוריה_משנה']) else '')
-            for c in exact or candidates
-        }
-        if len(classifications) == 1:
-            category, subcategory = classifications.pop()
-            if category and category != 'שונות':
-                df.loc[idx, ['קטגוריה', 'קטגוריה_משנה']] = [category, subcategory]
+    def origin(row: pd.Series) -> tuple[str, ...]:
+        return tuple('' if pd.isna(value) else str(value).strip().lower().removesuffix('.0')
+                     for value in (row.get(field) for field in origin_fields))
+
+    charges_by_merchant: dict[str, list[_RefundCharge]] = {}
+    for idx, charge in df.loc[eligible & (df['סכום'] < 0)].iterrows():
+        key = merchant(descriptions.at[idx])
+        if key and key != 'לא ידוע' and not is_generic_bit(key):
+            amount = round(-charge['סכום'] * 100)
+            charges_by_merchant.setdefault(key, []).append(_RefundCharge(idx, charge['תאריך'].date(), amount, amount, origin(charge)))
+
+    known_refunds = refund_mask(df)
+    protect_category = locked_mask(df)
+    if '_manual_rule' in df:
+        protect_category |= df['_manual_rule'].eq(True)
+
+    # Match exact reversals first. Partial refunds can use only the remaining
+    # amount of an eligible charge and need independent evidence of a refund.
+    for exact in (True, False):
+        for idx, credit in credits.iterrows():
+            known = known_refunds.at[idx]
+            if df.at[idx, '_refund_charge'] is not None or (not exact and not known):
+                continue
+            amount = round(credit['סכום'] * 100)
+            day = credit['תאריך'].date()
+            credit_origin = origin(credit)
+            ranked = []
+            for charge in charges_by_merchant.get(merchant(descriptions.at[idx]), []):
+                if amount <= 0 or amount > charge.remaining or (charge.amount == amount) != exact:
+                    continue
+                owner, card, provider, source = zip(credit_origin, charge.origin)
+                if any(a and b and a != b for a, b in (owner, card, provider)):
+                    continue
+                same_account = any(a and a == b for a, b in (card, source))
+                if not known and not same_account and all(source):
+                    continue
+                days = (day - charge.day).days
+                window = 120 if known else 30 if same_account else 7
+                if 0 <= days <= window:
+                    ranked.append(((not same_account, days), charge))
+            ranked.sort(key=lambda item: item[0])
+            if not ranked or (len(ranked) > 1 and ranked[0][0] == ranked[1][0]):
+                continue
+            charge = ranked[0][1]
+            charge.remaining -= amount
+            df.at[idx, '_is_refund'] = True
+            df.at[idx, '_refund_charge'] = {'date': charge.day.isoformat(), 'amount': charge.amount / 100}
+            if not protect_category.at[idx] and 'קטגוריה' in df:
+                category = df.at[charge.index, 'קטגוריה']
+                if pd.notna(category) and category and category != 'שונות':
+                    df.at[idx, 'קטגוריה'] = category
+                    if 'קטגוריה_משנה' in df:
+                        df.at[idx, 'קטגוריה_משנה'] = df.at[charge.index, 'קטגוריה_משנה']
 
 
 def apply_issuer_category(df: pd.DataFrame) -> int:
@@ -775,7 +816,7 @@ def process_data(df: pd.DataFrame, date_col: str, amount_col: str, desc_col: str
         result['id'] = pd.Series(dtype='int64')
     
     result['_is_refund'] = detect_refunds(result)
-    apply_refund_categories(result)
+    match_refunds(result)
 
     # Replace NaN and Infinity with None to ensure valid JSON serialization
     result = result.replace([np.inf, -np.inf], None)

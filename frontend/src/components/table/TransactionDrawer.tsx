@@ -107,6 +107,8 @@ function TransactionDrawerDetails({
   const amount = active?.סכום ?? 0
   const isExpense = amount < 0
   const isRefund = active?._is_refund
+  const originalCharge = active?._refund_charge
+  const refundLabel = originalCharge ? (amount === originalCharge.amount ? 'זיכוי מלא' : 'זיכוי חלקי') : 'זיכוי'
 
   const [notes, setNotes] = useState<string>(active?.הערות ?? '')
   const [saving, setSaving] = useState(false)
@@ -276,7 +278,7 @@ function TransactionDrawerDetails({
                   color: 'var(--text-muted)',
                 }}
               >
-                {isRefund ? 'זיכוי' : isExpense ? 'הוצאה' : 'הכנסה'}
+                {isRefund ? refundLabel : isExpense ? 'הוצאה' : 'הכנסה'}
               </p>
             </div>
 
@@ -304,6 +306,14 @@ function TransactionDrawerDetails({
                 label="תאריך"
                 value={formatDate(active.תאריך)}
               />
+
+              {isRefund && originalCharge && (
+                <DetailRow
+                  icon={<CreditCard size={16} />}
+                  label="חיוב מקורי"
+                  value={`${formatCurrency(originalCharge.amount)} · ${formatDate(originalCharge.date)}`}
+                />
+              )}
 
               {/* Billing date (when the card issuer supplies one) */}
               {active.תאריך_חיוב && (

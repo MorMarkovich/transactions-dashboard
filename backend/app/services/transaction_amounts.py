@@ -8,10 +8,22 @@ from ..core.constants import FINANCING_CATEGORY
 
 REFUND_PATTERN = re.compile(r'\b(?:refund(?:ed)?|chargeback|זיכוי|החזר|ביטול עסקה)\b', re.IGNORECASE)
 _INCOME_PATTERN = re.compile(
-    r'\b(?:salary|payroll|משכורת|שכר עבודה|העברת שכר|העב שכר|קצבה|קצבת|מענק)\b|^הכנסה\b',
+    r'\b(?:salary|payroll|pension|משכורת|שכר עבודה|העברת שכר|העב שכר|קצבה|קצבת|מענק|דמי לידה|דמי אבטלה)\b'
+    r'|^(?:הכנסה|ריבית זכות|דיבידנד)\b',
     re.IGNORECASE,
 )
-_BANK_CREDIT_PATTERN = re.compile(r'\b(?:זיכוי (?:מ(?:בנק|חשבון)|העברה|בגין העברה)|העברה נכנסת)\b')
+_BANK_CREDIT_PATTERN = re.compile(
+    r'\b(?:זיכוי (?:מ(?:בנק|חשבון)|העברה|בגין העברה)|העברה נכנסת|הפקדת מזומן|הפקדת שיק)\b'
+    r'|\b(?:העברה|קבלת כספים)\s+(?:ביט|בביט|ב[\s-]*bit|bit)\b'
+    r'|^(?:incoming transfer|cash deposit|wire credit)\b',
+    re.IGNORECASE,
+)
+
+
+def non_refund_credit_mask(descriptions: pd.Series) -> pd.Series:
+    """Recognize incoming money with a documented purpose of its own."""
+    text = descriptions.fillna('').astype(str).str.strip()
+    return text.str.contains(_INCOME_PATTERN) | text.str.contains(_BANK_CREDIT_PATTERN)
 
 
 def detect_refunds(df: pd.DataFrame) -> pd.Series:
@@ -25,8 +37,8 @@ def detect_refunds(df: pd.DataFrame) -> pd.Series:
         bank = df['_is_bank_row']
         card = (card | bank.eq(False)) & ~bank.eq(True)
     shifted = df.get('_income_shifted', pd.Series(False, index=df.index)).eq(True)
-    labeled_refund = descriptions.str.contains(REFUND_PATTERN) & ~descriptions.str.contains(_BANK_CREDIT_PATTERN)
-    return (df['סכום'] > 0) & ~descriptions.str.contains(_INCOME_PATTERN) & (labeled_refund | (card & ~shifted))
+    labeled_refund = descriptions.str.contains(REFUND_PATTERN)
+    return (df['סכום'] > 0) & ~non_refund_credit_mask(descriptions) & (labeled_refund | (card & ~shifted))
 
 
 def refund_mask(df: pd.DataFrame) -> pd.Series:
