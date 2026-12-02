@@ -140,5 +140,35 @@ def test_restored_refunds_offset_the_original_category_in_the_credit_month():
             assert detail['total'] == -50
             assert len(detail['transactions']) == 2
             assert all(row['_is_refund'] and row['קטגוריה_משנה'] == 'ציוד' for row in detail['transactions'])
+            assert all(row['_refund_charge'] == {'date': '2026-05-12', 'amount': 100} for row in detail['transactions'])
+        finally:
+            _remove_session(session_id)
+
+
+def test_restored_unlabeled_reversal_leaves_only_corrected_charge():
+    merchant = 'בית עסק לדוגמה'
+    purchase = {
+        'תאריך': '2026-08-10', 'תאריך_חיוב': '2026-08-20', 'תיאור': merchant,
+        'סכום': -1200, '_owner': 'חשבון אישי', '_is_bank_row': False,
+        'קטגוריה': 'קניות', 'קטגוריה_משנה': 'אביזרים',
+    }
+    # Some saved credits only name the merchant and lack credit-card metadata.
+    reversal = {
+        'תאריך': '2026-08-10', 'תאריך_חיוב': '2026-08-15', 'תיאור': merchant,
+        'סכום': 1200, '_owner': 'חשבון אישי', '_is_bank_row': True, 'קטגוריה': 'שונות',
+    }
+    correction = {**purchase, 'תאריך': '2026-08-11', 'סכום': -120}
+    with TestClient(app) as client:
+        restored = client.post('/api/restore-session', json={'transactions': [reversal, correction, purchase]})
+        assert restored.status_code == 200
+        session_id = restored.json()['session_id']
+        try:
+            ledger = client.get('/api/transactions', params={'sessionId': session_id}).json()
+            assert ledger['total_expenses'] == 120
+            assert ledger['total_income'] == 0
+            refund = next(row for row in ledger['transactions'] if row['_is_refund'])
+            assert refund['_refund_charge'] == {'date': '2026-08-10', 'amount': 1200}
+            assert refund['קטגוריה'] == 'קניות'
+            assert refund['קטגוריה_משנה'] == 'אביזרים'
         finally:
             _remove_session(session_id)
