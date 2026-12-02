@@ -215,7 +215,7 @@ export default function MonthlyPulse(props: Props) {
                 <strong><bdi dir="ltr">{incomeUsed.toLocaleString('he-IL', { style: 'percent', maximumFractionDigits: 1 })}</bdi></strong>
               </div>
               <span className="finance-income-track" aria-hidden="true">
-                <i className={incomeUsed > 1 ? 'finance-over-income' : undefined} style={{ width: `${Math.min(incomeUsed, 1) * 100}%` }} />
+                <i className={incomeUsed > 1 ? 'finance-over-income' : undefined} style={{ width: `${Math.max(0, Math.min(incomeUsed, 1)) * 100}%` }} />
               </span>
             </div>
           )}

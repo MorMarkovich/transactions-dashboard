@@ -17,9 +17,9 @@ interface Props {
 
 export default function MonthlyCategories({ month, overview, loading, failed, onRetry, onCategory }: Props) {
   const [expanded, setExpanded] = useState(false)
-  const categories = (overview?.categories ?? []).filter(item => item.expenses > 0).sort((a, b) => b.expenses - a.expenses)
+  const categories = (overview?.categories ?? []).filter(item => item.expenses !== 0).sort((a, b) => b.expenses - a.expenses)
   const shown = expanded ? categories : categories.slice(0, 5)
-  const total = overview?.total_expenses ?? 0
+  const total = categories.reduce((sum, item) => sum + Math.max(item.expenses, 0), 0)
 
   return (
     <section className="finance-panel finance-categories" aria-labelledby="finance-categories-title" aria-busy={loading}>
@@ -33,7 +33,7 @@ export default function MonthlyCategories({ month, overview, loading, failed, on
         <>
           <ul className="finance-rank">
             {shown.map(item => {
-              const share = total > 0 ? item.expenses / total : 0
+              const share = total > 0 ? Math.max(item.expenses, 0) / total : 0
               return (
                 <li key={item.name}>
                   <button type="button" onClick={() => onCategory(item.name, month)}>
@@ -41,7 +41,7 @@ export default function MonthlyCategories({ month, overview, loading, failed, on
                     <span className="finance-category-name">{item.name}<span className="finance-rank-track" aria-hidden="true"><i style={{ width: `${share * 100}%` }} /></span></span>
                     <span className="finance-category-value">
                       <strong><bdi dir="ltr">{formatCurrency(item.expenses)}</bdi></strong>
-                      <small><bdi dir="ltr">{(share * 100).toLocaleString('he-IL', { maximumFractionDigits: 1 })}%</bdi></small>
+                      <small>{item.expenses < 0 ? 'זיכוי נטו' : <bdi dir="ltr">{(share * 100).toLocaleString('he-IL', { maximumFractionDigits: 1 })}%</bdi>}</small>
                     </span>
                     <ArrowLeft size={14} aria-hidden="true" />
                   </button>

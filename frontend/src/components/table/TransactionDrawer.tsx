@@ -106,6 +106,7 @@ function TransactionDrawerDetails({
 
   const amount = active?.סכום ?? 0
   const isExpense = amount < 0
+  const isRefund = active?._is_refund
 
   const [notes, setNotes] = useState<string>(active?.הערות ?? '')
   const [saving, setSaving] = useState(false)
@@ -261,12 +262,12 @@ function TransactionDrawerDetails({
                   fontSize: '2rem',
                   fontWeight: 800,
                   fontFamily: 'var(--font-mono)',
-                  color: isExpense ? 'var(--accent-danger, #ef4444)' : 'var(--success)',
+                  color: isRefund ? 'var(--text-primary)' : isExpense ? 'var(--accent-danger, #ef4444)' : 'var(--success)',
                   direction: 'ltr',
                   letterSpacing: '-0.02em',
                 }}
               >
-                {formatCurrency(amount)}
+                {formatCurrency(amount, isRefund)}
               </p>
               <p
                 style={{
@@ -275,7 +276,7 @@ function TransactionDrawerDetails({
                   color: 'var(--text-muted)',
                 }}
               >
-                {isExpense ? 'הוצאה' : 'הכנסה'}
+                {isRefund ? 'זיכוי' : isExpense ? 'הוצאה' : 'הכנסה'}
               </p>
             </div>
 

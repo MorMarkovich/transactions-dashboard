@@ -30,7 +30,7 @@ interface PayloadEntry {
 /* ------------------------------------------------------------------ */
 
 const formatShekel = (v: number): string =>
-  `₪${Math.abs(v).toLocaleString('he-IL', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`
+  `₪${v.toLocaleString('he-IL', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`
 
 const formatAxisShekel = (v: number): string => {
   if (v >= 1000) return `₪${(v / 1000).toFixed(v % 1000 === 0 ? 0 : 1)}K`

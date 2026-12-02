@@ -59,7 +59,7 @@ export default function MetricsGrid({ metrics, monthlyAmounts }: MetricsGridProp
         gradientBg: 'var(--gradient-stat-red)',
         sparklineColor: '#f5576c',
         accentColor: 'var(--danger)',
-        getRawValue: (m) => Math.abs(m.total_expenses),
+        getRawValue: (m) => m.total_expenses,
         formatter: formatCurrency,
       },
       {
@@ -81,7 +81,7 @@ export default function MetricsGrid({ metrics, monthlyAmounts }: MetricsGridProp
         gradientBg: 'var(--gradient-stat-green)',
         sparklineColor: '#43e97b',
         accentColor: 'var(--success)',
-        getRawValue: (m) => Math.abs(m.average_transaction),
+        getRawValue: (m) => m.average_transaction,
         formatter: formatCurrency,
       },
     ],

@@ -8,6 +8,7 @@ from io import BytesIO
 from typing import Optional
 
 from .data_processor import drop_neutral_financing
+from .transaction_amounts import income_mask, spending_mask
 
 # Column order in the exported workbook. Optional columns are included only
 # when the session data actually carries them, so slimmer datasets still export.
@@ -40,12 +41,15 @@ def _is_missing(value) -> bool:
 
 def _write_category_summary(workbook, df, header_format, amount_format):
     """Use the ledger's income/expense totals for the filtered rows."""
-    stats = drop_neutral_financing(df).reindex(columns=['קטגוריה', _AMOUNT_COLUMN])
+    stats = drop_neutral_financing(df).copy()
+    if 'קטגוריה' not in stats:
+        stats['קטגוריה'] = None
+    stats[_AMOUNT_COLUMN] = pd.to_numeric(stats.get(_AMOUNT_COLUMN), errors='coerce')
     amounts = pd.to_numeric(stats[_AMOUNT_COLUMN], errors='coerce').replace(
         [float('inf'), float('-inf')], float('nan'),
     )
     summary = (
-        stats.assign(הוצאות=amounts.clip(upper=0).abs(), הכנסות=amounts.clip(lower=0))
+        stats.assign(הוצאות=-amounts.where(spending_mask(stats), 0), הכנסות=amounts.where(income_mask(stats), 0))
         .groupby('קטגוריה', dropna=False, as_index=False)
         .agg(עסקאות=(_AMOUNT_COLUMN, 'size'), הוצאות=('הוצאות', 'sum'), הכנסות=('הכנסות', 'sum'))
         .sort_values('הוצאות', ascending=False)
@@ -70,7 +74,7 @@ def export_to_excel(df: pd.DataFrame, filters: Optional[dict] = None) -> BytesIO
     """ייצוא ל-Excel עם עיצוב מקצועי.
 
     Semantics contract with the ledger the user sees:
-    - Amounts stay SIGNED (expenses negative, income positive) — never abs().
+    - Amounts stay SIGNED (charges negative, income and refunds positive) — never abs().
     - Dates are real Excel date cells (sortable/filterable), blank when missing.
     - The sheet is right-to-left with a ₪ currency format (red for negatives).
     - Billing date, subcategory and user notes are preserved when present.

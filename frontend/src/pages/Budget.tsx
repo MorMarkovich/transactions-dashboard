@@ -599,7 +599,7 @@ export default function Budget() {
               <div>
                 <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>הוצאות כולל</div>
                 <AnimatedNumber
-                  value={Math.abs(metrics.total_expenses)}
+                  value={metrics.total_expenses}
                   formatter={formatCurrency}
                   style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--accent-danger, #ef4444)' }}
                 />
@@ -615,7 +615,7 @@ export default function Budget() {
               <div>
                 <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>ממוצע לעסקה</div>
                 <AnimatedNumber
-                  value={Math.abs(metrics.average_transaction)}
+                  value={metrics.average_transaction}
                   formatter={formatCurrency}
                   style={{ fontSize: '1.25rem', fontWeight: 700, color: 'var(--text-primary)' }}
                 />

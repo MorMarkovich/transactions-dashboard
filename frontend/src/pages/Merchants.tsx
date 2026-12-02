@@ -137,7 +137,7 @@ export default function Merchants() {
     if (!merchantData?.merchants.length) return null
     const { merchants } = merchantData
     const uniqueCount = merchants.length
-    const totalSpending = merchants.reduce((sum, m) => sum + Math.abs(m.total), 0)
+    const totalSpending = merchants.reduce((sum, m) => sum + m.total, 0)
     const mostFrequent = merchants.reduce((prev, curr) =>
       curr.count > prev.count ? curr : prev, merchants[0])
     return { uniqueCount, totalSpending, mostFrequent }

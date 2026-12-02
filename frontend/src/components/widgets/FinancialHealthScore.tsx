@@ -63,7 +63,7 @@ function computeScore(
   // Income ratio factor (20 pts)
   let incomeRatioFactor = 10
   if (metrics.total_income > 0) {
-    const ratio = metrics.total_income / Math.abs(metrics.total_expenses)
+    const ratio = metrics.total_income / Math.max(metrics.total_expenses, 0)
     if (ratio > 1.2) incomeRatioFactor = 20
     else if (ratio > 1.0) incomeRatioFactor = 15
     else if (ratio > 0.8) incomeRatioFactor = 10
