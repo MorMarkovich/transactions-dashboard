@@ -342,23 +342,28 @@ def match_refunds(df: pd.DataFrame) -> None:
                 if amount <= 0 or amount > charge.remaining or (charge.amount == amount) != exact:
                     continue
                 owner, card, provider, source = zip(credit_origin, charge.origin)
-                if any(a and b and a != b for a, b in (owner, card, provider)):
+                days = (day - charge.day).days
+                conflicting_origin = any(a and b and a != b for a, b in (owner, card, provider))
+                # A separately identified refund can reverse a same-day charge
+                # reported by a different statement. Never infer a refund from
+                # that evidence alone or copy categories across those sources.
+                if conflicting_origin and not (known and exact and days == 0):
                     continue
                 same_account = any(a and a == b for a, b in (card, source))
                 if not known and not same_account and all(source):
                     continue
-                days = (day - charge.day).days
                 window = 120 if known else 30 if same_account else 7
                 if 0 <= days <= window:
-                    ranked.append(((not same_account, days), charge))
+                    rank = (conflicting_origin, not same_account and not conflicting_origin, days)
+                    ranked.append((rank, charge))
             ranked.sort(key=lambda item: item[0])
             if not ranked or (len(ranked) > 1 and ranked[0][0] == ranked[1][0]):
                 continue
-            charge = ranked[0][1]
+            (different_origin, _, _), charge = ranked[0]
             charge.remaining -= amount
             df.at[idx, '_is_refund'] = True
             df.at[idx, '_refund_charge'] = {'date': charge.day.isoformat(), 'amount': charge.amount / 100}
-            if not protect_category.at[idx] and 'קטגוריה' in df:
+            if not different_origin and not protect_category.at[idx] and 'קטגוריה' in df:
                 category = df.at[charge.index, 'קטגוריה']
                 if pd.notna(category) and category and category != 'שונות':
                     df.at[idx, 'קטגוריה'] = category

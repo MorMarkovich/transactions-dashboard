@@ -41,3 +41,19 @@ def test_unknown_positive_requires_a_unique_charge_on_the_same_account():
     result = _classify([charge, ambiguous_charge, credit, different_card])
     assert not result['_is_refund'].any()
     assert result['_refund_charge'].isna().all()
+
+
+def test_known_same_day_reversal_can_match_across_statements():
+    charge = {'תאריך': '2026-08-10', 'תיאור': 'ספק לדוגמה', 'סכום': -1200,
+              '_provider': 'max', '_owner': 'אחד', 'קטגוריה': 'קניות'}
+    refund = {**charge, 'סכום': 1200, '_provider': 'isracard', '_owner': 'אחר', 'קטגוריה': 'טיפוח'}
+    correction = {**charge, 'תאריך': '2026-08-11', 'סכום': -120}
+    result = _classify([charge, refund, correction])
+    assert result.loc[1, '_refund_charge'] == {'date': '2026-08-10', 'amount': 1200}
+    assert result.loc[1, 'קטגוריה'] == 'טיפוח'
+
+    # Equal candidates from conflicting sources are ambiguous even when the
+    # import labels one source the same way as the refund.
+    other_charge = {**charge, '_source_file': 'כרטיס נוסף'}
+    result = _classify([charge, refund, other_charge])
+    assert result.loc[1, '_refund_charge'] is None
