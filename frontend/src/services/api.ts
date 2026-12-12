@@ -27,6 +27,7 @@ import type {
   AnomalyData,
   SearchResult,
   MonthOverviewData,
+  CardStatements,
   CategoryAuditProposal,
   IndustryMonthlyData,
   CategorySnapshotData,
@@ -182,10 +183,11 @@ api.interceptors.response.use(undefined, async (error) => {
 });
 
 export const transactionsApi = {
-  /**
-   * List the distinct owners (people) present in the session, for the
-   * per-person filter. Returns [] when transactions aren't owner-tagged.
-   */
+  getCardStatements: async (sessionId: string, signal?: AbortSignal): Promise<CardStatements> => {
+    const response = await api.get<CardStatements>('/api/card-statements', { params: { sessionId }, signal })
+    return response.data
+  },
+
   getOwners: async (sessionId: string, signal?: AbortSignal): Promise<string[]> => {
     const response = await api.get<string[]>('/api/owners', { params: { sessionId }, signal });
     return response.data;
@@ -407,6 +409,7 @@ export const transactionsApi = {
 
     if (filters) {
       if (filters.hide_salary) params.append('hide_salary', 'true');
+      if (filters.ledger_kind) params.append('ledger_kind',filters.ledger_kind);
       if (filters.start_date) params.append('start_date', filters.start_date);
       if (filters.month) params.append('month', filters.month);
       if (filters.date_type) params.append('date_type', filters.date_type);
@@ -677,6 +680,7 @@ export const transactionsApi = {
 
     if (filters) {
       if (filters.hide_salary) params.append('hide_salary', 'true');
+      if (filters.ledger_kind) params.append('ledger_kind',filters.ledger_kind);
       if (filters.start_date) params.append('start_date', filters.start_date);
       if (filters.month) params.append('month', filters.month);
       if (filters.date_type) params.append('date_type', filters.date_type);

@@ -16,6 +16,7 @@ const ResetPassword = lazy(() => import('./pages/ResetPassword'))
 const SocialCallback = lazy(() => import('./pages/SocialCallback'))
 const AccountSettings = lazy(() => import('./pages/AccountSettings'))
 const Dashboard = lazy(() => import('./pages/Dashboard'))
+const Cards = lazy(() => import('./pages/Cards'))
 const Transactions = lazy(() => import('./pages/Transactions'))
 const Trends = lazy(() => import('./pages/Trends'))
 const MonthlyBreakdown = lazy(() => import('./pages/MonthlyBreakdown'))
@@ -122,6 +123,7 @@ function AppRoutes() {
         <Route path="/auth/callback" element={<SocialCallback />} />
         <Route path="/reset-password" element={<ResetPassword />} />
         <Route path="/" element={<HomeRoute />} />
+        <Route path="/cards" element={<ProtectedPage><Cards /></ProtectedPage>} />
         <Route path="/transactions" element={<ProtectedPage><Transactions /></ProtectedPage>} />
         <Route path="/monthly" element={<ProtectedPage><MonthlyBreakdown /></ProtectedPage>} />
         <Route path="/trends" element={<ProtectedPage><Trends /></ProtectedPage>} />

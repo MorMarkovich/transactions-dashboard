@@ -4,11 +4,10 @@ import { NavLink, useNavigate, useLocation, useSearchParams } from 'react-router
 import { motion, AnimatePresence } from 'framer-motion'
 import Header from './Header'
 import { useModalFocus } from '../../hooks/useModalFocus'
-import useMediaQuery from '../../hooks/useMediaQuery'
 import Sidebar from './Sidebar'
 import { getSampleSessionId, clearSampleSession } from '../../lib/sampleMode'
 import CommandPalette from './CommandPalette'
-import { LayoutDashboard, Receipt, CalendarRange, Menu, X, Search, History } from 'lucide-react'
+import { LayoutDashboard, CreditCard, Receipt, CalendarRange, Menu, X, History } from 'lucide-react'
 import Skeleton from '../ui/Skeleton'
 import { useAuth } from '../../lib/AuthContext'
 import { scoped, LAST_SESSION_BASE, SNAPSHOT_SEEN_BASE } from '../../lib/userStorage'
@@ -17,6 +16,8 @@ import { supabaseApi } from '../../services/supabaseApi'
 import { transactionsApi } from '../../services/api'
 import './Layout.css'
 import '../../styles/workspace.css'
+import '../../styles/statement.css'
+import '../../styles/folio.css'
 
 // ─── Constants ────────────────────────────────────────────────────────
 const AUTO_AI_ENABLED = import.meta.env.VITE_AUTO_AI !== 'false'
@@ -217,10 +218,7 @@ export default function Layout({ children }: LayoutProps) {
   const [snapshotAt, setSnapshotAt] = useState<string | null>(() => (user ? localStorage.getItem(snapshotSeenKey) : null))
   const snapshotStamp = !sessionValidating && snapshotAt ? formatStamp(snapshotAt) : null
 
-  // The desktop navigation stays visible; smaller screens use a modal drawer.
   const [sidebarOpen, setSidebarOpen] = useState(false)
-  const desktopNavigation = useMediaQuery('(min-width: 1024px)')
-  const mobileSidebarOpen = sidebarOpen && !desktopNavigation
 
   const openSearch = (event: MouseEvent<HTMLButtonElement>) => {
     event.currentTarget.focus({ preventScroll: true })
@@ -503,7 +501,7 @@ export default function Layout({ children }: LayoutProps) {
     setSidebarOpen(false)
   }, [])
 
-  useModalFocus(mobileSidebarOpen, closeSidebar)
+  useModalFocus(sidebarOpen, closeSidebar)
 
   // File upload handler: navigate to dashboard with the new session_id
   const handleFileUploaded = useCallback(
@@ -517,18 +515,18 @@ export default function Layout({ children }: LayoutProps) {
   )
 
   return (
-    <div className="layout orbit-layout pinkas-workspace">
+    <div className="layout orbit-layout pinkas-workspace folio">
       <a href="#workspace-main" className="pinkas-skip">דילוג לתוכן</a>
       <Header
         onToggleSidebar={toggleSidebar}
-        sidebarOpen={mobileSidebarOpen}
+        sidebarOpen={sidebarOpen}
         onCommandPalette={openSearch}
       />
 
       <div className="layout-content">
         {/* Sidebar */}
         <Sidebar
-          isOpen={mobileSidebarOpen}
+          isOpen={sidebarOpen}
           collapsed={false}
           onClose={closeSidebar}
           onFileUploaded={handleFileUploaded}
@@ -537,21 +535,14 @@ export default function Layout({ children }: LayoutProps) {
 
         {/* Mobile overlay backdrop */}
         <div
-          className={`sidebar-overlay ${mobileSidebarOpen ? 'visible' : ''}`}
+          className={`sidebar-overlay ${sidebarOpen ? 'visible' : ''}`}
           onClick={closeSidebar}
           aria-hidden="true"
         />
 
         {/* Main content area */}
         <main ref={mainRef} className="main-content" id="workspace-main" tabIndex={-1}>
-          <div className="workspace-toolbar" hidden={!desktopNavigation && !snapshotStamp}>
-            {desktopNavigation && (
-              <button type="button" className="workspace-search" onClick={openSearch}>
-                <Search size={17} aria-hidden="true" />
-                <span>חיפוש</span>
-                <kbd dir="ltr" aria-hidden="true">Ctrl / ⌘ K</kbd>
-              </button>
-            )}
+          <div className="workspace-toolbar" hidden={!snapshotStamp}>
             {snapshotStamp && (
               <div className="data-freshness" data-testid="data-freshness">
                 <History size={15} aria-hidden="true" />
@@ -574,7 +565,7 @@ export default function Layout({ children }: LayoutProps) {
               <button type="button" className="ui-btn" onClick={clearFilters}>נקה סינון</button>
             </div>
           )}
-          {!sessionValidating && activeOwner && (
+          {!sessionValidating && activeOwner && !['/', '/cards', '/transactions'].includes(location.pathname) && (
             <div className="active-filter-banner" role="status">
               <span>תצוגה לפי <strong>{activeOwner}</strong></span>
               <button type="button" className="ui-btn" onClick={() => setOwner(null)}>נקה סינון לפי אדם</button>
@@ -610,7 +601,7 @@ export default function Layout({ children }: LayoutProps) {
         fallbackFocusRef={mainRef}
       />
       <nav className="mobile-bottom-nav" aria-label="ניווט מהיר">
-        {[{to:'/',text:'סקירה',Icon:LayoutDashboard},{to:'/transactions',text:'עסקאות',Icon:Receipt},{to:'/monthly',text:'השוואת חודשים',Icon:CalendarRange}].map(({to,text,Icon}) => <NavLink key={to} to={`${to}${searchParams.get('session_id') ? `?session_id=${searchParams.get('session_id')}` : ''}`} end={to === '/'}><Icon size={20}/><span>{text}</span></NavLink>)}
+        {[{to:'/',text:'סקירה',Icon:LayoutDashboard},{to:'/transactions',text:'עסקאות',Icon:Receipt},{to:'/cards',text:'אשראי',Icon:CreditCard},{to:'/monthly',text:'השוואה',Icon:CalendarRange}].map(({to,text,Icon}) => <NavLink key={to} to={`${to}${searchParams.get('session_id') ? `?session_id=${searchParams.get('session_id')}` : ''}`} end={to === '/'}><Icon size={20}/><span>{text}</span></NavLink>)}
         <button onClick={toggleSidebar} aria-label={sidebarOpen ? 'סגור תפריט' : 'פתח תפריט'} aria-expanded={sidebarOpen} aria-haspopup="dialog">{sidebarOpen ? <X size={20}/> : <Menu size={20}/>}<span>תפריט</span></button>
       </nav>
 

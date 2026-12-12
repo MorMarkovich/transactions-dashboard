@@ -1,3 +1,4 @@
+import { MonthPlan } from '../components/common/Planning'
 import { useState, useMemo, useCallback, useEffect } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { motion } from 'framer-motion'
@@ -310,6 +311,7 @@ export default function Budget() {
       {/* ─── Header ─────────────────────────────────────────────────── */}
       <PageHeader title="תקציב" subtitle="הגדרת יעדי תקציב ומעקב · ההוצאה מצטברת על כל תקופת הנתונים" icon={Target} />
 
+      {sessionId && !loadError && <MonthPlan sessionId={sessionId} goals={goals}/>}
       {/* ─── Load error: never present missing spend data as zeros ─── */}
       {loadError && (
         <Card className="glass-card" padding="md" >
@@ -329,6 +331,7 @@ export default function Budget() {
 
       {goals.length > 0 && (
         <div className="budget-overview">
+          <h2 className="all-period-label">כל תקופת הנתונים</h2>
           <WorkspaceMetrics label="סיכום תקציב" metrics={[
             { label: 'תקציב כולל', value: formatCurrency(budgetSummary.totalBudget), icon: PiggyBank },
             {

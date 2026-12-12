@@ -113,17 +113,18 @@ test('dashboard months, category details and Excel stay on the selected reportin
   await category.getByRole('button', { name: /אוכל/ }).click()
   const detailParams = new URL((await detail).url()).searchParams
   expect(detailParams.get('month')).toBe('10/2025')
-  await expect(page.getByText('קנייה במכולת').first()).toBeVisible()
+  await expect(page.getByRole('dialog').getByText('קנייה במכולת', { exact:true })).toBeVisible()
   await page.keyboard.press('Escape')
 
   const activity = page.getByRole('group', { name: 'בחירת חודש בתרשים' })
   await activity.getByRole('button', { name: /ספטמבר 2025/ }).click()
   await expect(activity.getByRole('button', { name: /ספטמבר 2025/ })).toHaveAttribute('aria-pressed', 'true')
-  await expect(overview.getByText(/11,780/)).toBeVisible()
+  await expect(overview.locator('.finance-main-amount')).toContainText('11,780')
 
   await page.getByText('סינון תצוגה', { exact: true }).click()
   await page.getByRole('button', { name: 'תאריך עסקה', exact: true }).click()
-  await expect(overview.getByText(/11,780/)).toBeVisible()
+  await expect(overview.locator('.finance-main-amount')).toContainText('11,780')
+  await overview.locator('.audit-details > summary').click()
   await overview.getByRole('button', { name: 'עסקאות החודש וייצוא' }).click()
 
   await expect(page).toHaveURL(/\/transactions\?/)
@@ -189,7 +190,7 @@ test('workspace search, navigation and income details keep the signed-in context
   if (!desktop) {
     await page.getByRole('navigation', { name: 'ניווט מהיר' }).getByRole('button', { name: 'פתח תפריט' }).click()
   }
-  const nav = page.getByRole('navigation', { name: 'ניווט בסביבת העבודה' })
+  const nav = page.getByRole('navigation', { name: desktop ? 'ניווט ראשי' : 'ניווט בסביבת העבודה' })
   await expect(nav.getByRole('link', { name: 'הכנסות' })).toHaveAttribute('aria-current', 'page')
   await nav.getByRole('link', { name: 'עסקאות' }).click()
   await expect(page).toHaveURL(/\/transactions\?session_id=overview-demo$/)
@@ -214,7 +215,7 @@ test('workspace search, navigation and income details keep the signed-in context
     await page.setViewportSize({ width: 800, height: 800 })
     await expect(page.locator('.workspace-search')).toHaveCount(0)
     await searchInput.press('Escape')
-    await expect(page.getByRole('main')).toBeFocused()
+    await expect(search).toBeFocused()
   }
 })
 
@@ -230,7 +231,8 @@ test('spending pace compares equal days and keeps future charges separate', asyn
   await expect(pace.getByText(/400\.00.*פחות/)).toBeVisible()
   await expect(page.getByText('כולל חיובים עתידיים')).toBeVisible()
   await expect(page.getByText(/5,425\.00.*שתאריכן בהמשך/)).toBeVisible()
-  await expect(page.locator('.finance-income-share')).toContainText('72.2%')
+  await page.locator('.audit-details > summary').click()
+  await expect(page.getByLabel('הוצאות ביחס להכנסות')).toContainText('72.2%')
   await expect(pace.locator('.recharts-area-curve')).toBeVisible()
   await expect(pace.locator('.recharts-line-curve')).toBeVisible()
   const guide = pace.locator('.recharts-reference-line-line')
@@ -258,7 +260,7 @@ test('spending pace compares equal days and keeps future charges separate', asyn
   const fullMonth = page.locator('.finance-period-changes')
   await expect(fullMonth.getByText(/1,945\.00/)).toBeVisible()
   await fullMonth.getByRole('button', { name: /הוצאות שוטפות/ }).click()
-  await expect(page.getByText('קנייה במכולת').first()).toBeVisible()
+  await expect(page.getByRole('dialog').getByText('קנייה במכולת', { exact:true })).toBeVisible()
   await page.keyboard.press('Escape')
 
   await page.getByRole('button', { name: 'חודש קודם עם נתונים' }).click()
@@ -309,7 +311,7 @@ test('bank-posted outflow stays separate from spending and shows its breakdown',
 test('workspace rail keeps data navigation and file upload reachable at short heights', async ({ page, isMobile }) => {
   await page.setViewportSize(isMobile ? { width: 390, height: 620 } : { width: 1280, height: 680 })
   await openOverview(page)
-  if (isMobile) await page.getByRole('navigation', { name: 'ניווט מהיר' }).getByRole('button', { name: 'פתח תפריט' }).click()
+  await page.getByRole('button', { name: 'פתח תפריט', exact: true }).click()
   const rail = page.locator('aside.sidebar')
   const data = rail.getByRole('link', { name: 'חשבונות ונתונים' })
   const upload = rail.getByText('העלאת קובץ', { exact: true })
@@ -343,4 +345,42 @@ test('workspace rail keeps data navigation and file upload reachable at short he
   }
   await data.click()
   await expect(page).toHaveURL(/\/data-management\?session_id=overview-demo$/)
+})
+
+test('card statements keep people, matching digits and month comparisons separate', async ({ page }) => {
+  await openOverview(page)
+  const example = {
+    issuer: 'ישראכרט', owner: 'שלי', last_four: '1234', card: 1,
+    billing_date: '2025-10-02', charges_cents: 20020, credits_cents: 1005, spending_cents: 19015,
+    rows: [
+      { day: '2025-09-10', amount_cents: -20020, included: true, merchant: 'חנות לדוגמה', category: 'אוכל' },
+      { day: '2025-09-13', amount_cents: 1005, included: true, merchant: 'זיכוי לדוגמה', category: 'אוכל' },
+    ],
+  }
+  await page.route('**/api/card-statements*', route => route.fulfill({ json: {
+    skipped: 0, pending: 0, cycles: [
+      example,
+      { ...example, card: 2, charges_cents: 24021, spending_cents: 23016, rows: [{ ...example.rows[0], amount_cents: -24021 }, example.rows[1]] },
+      { ...example, owner: 'מור', last_four: null, card: null },
+      { ...example, billing_date: '2025-09-02' },
+    ],
+  } }))
+  await page.getByRole('button', { name: 'פירוט אשראי' }).click()
+  await page.getByRole('button', { name: 'שלי', exact: true }).click()
+  const face = page.locator('.cycle-plastic')
+  await expect(face).toContainText('190.15')
+  await page.getByRole('button', { name: /כרטיס 2/ }).click()
+  await expect(face).toContainText('230.16')
+  const input = page.getByLabel('סכום החיוב בדוח המקורי')
+  await input.fill('230.15')
+  await expect(page.locator('.statement-check')).toContainText('0.01')
+  await page.getByRole('button', { name: 'חודש חיוב קודם' }).click()
+  await expect(input).toHaveValue('')
+  await expect(face).toContainText('02/09/2025')
+  await page.getByRole('button', { name: 'מור', exact: true }).click()
+  await expect(face).toContainText('ללא מזהה כרטיס')
+  await expect(face).not.toContainText('1234')
+  await expect(page.locator('.statement-note')).toBeVisible()
+  await page.setViewportSize({ width: 320, height: 700 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })

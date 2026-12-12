@@ -1,8 +1,8 @@
+import ActivityIcon from '../common/ActivityIcon'
 import { useMemo, useState, useRef, useEffect, useCallback, memo } from 'react'
 import { ChevronRight, ChevronLeft, Inbox, ArrowUpDown, Pencil } from 'lucide-react'
 import type { Transaction } from '../../services/types'
 import { formatDate, formatCurrency } from '../../utils/formatting'
-import { get_icon } from '../../utils/constants'
 import Button from '../ui/Button'
 import './TransactionsTable.css'
 
@@ -33,7 +33,7 @@ const TableRow = memo(function TableRow({
   showBillingDate?: boolean
 }) {
   const amount = tx.סכום
-  const amountColor = tx._is_refund ? 'var(--text-primary)' : amount > 0 ? 'var(--success)' : 'var(--danger)'
+  const amountColor = tx._is_refund ? 'var(--text-primary)' : amount > 0 ? 'var(--success)' : 'var(--text-primary)'
 
   return (
     <tr
@@ -56,11 +56,8 @@ const TableRow = memo(function TableRow({
             : <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>לא זמין</span>}
         </td>
       )}
-      <td>{tx.תיאור}{tx._is_refund && <small className="transaction-refund-label">זיכוי</small>}</td>
+      <td className="merchant-cell"><ActivityIcon category={tx.קטגוריה} name={tx.תיאור} bank={!!tx._settlement_status}/>{tx.תיאור}{tx._is_refund && <small className="transaction-refund-label">זיכוי</small>}<RowContext tx={tx}/></td>
       <td className="col-category">
-        <span style={{ marginLeft: '6px' }}>
-          {get_icon(tx.קטגוריה)}
-        </span>
         {tx.קטגוריה}
         {onClick && tx.id != null && (
           <button type="button" className="transaction-table-edit" aria-label={`שנה קטגוריה: ${tx.תיאור}`}
@@ -88,6 +85,15 @@ const TableRow = memo(function TableRow({
   )
 })
 
+function RowContext({ tx }: { tx: Transaction }) {
+  const status = tx._settlement_status
+  const note = status === 'matched_import' ? 'חיוב בנק · נספר בפירוט בלבד'
+    : status === 'unresolved' ? 'חיוב בנק · ממתין להתאמה ומחוץ להוצאות'
+      : status === 'bank_only' ? 'חיוב בנק · נכלל ללא פירוט' : ''
+  const context = [tx._owner === 'joint' ? 'משותף' : tx._owner, note].filter(Boolean).join(' · ')
+  return context ? <small className="row-context">{context}</small> : null
+}
+
 const MobileTransactionCard = memo(function MobileTransactionCard({
   tx,
   onClick,
@@ -98,30 +104,30 @@ const MobileTransactionCard = memo(function MobileTransactionCard({
   showBillingDate?: boolean
 }) {
   const amount = tx.סכום
-  const amountColor = tx._is_refund ? 'var(--text-primary)' : amount > 0 ? 'var(--success)' : 'var(--danger)'
+  const amountColor = tx._is_refund ? 'var(--text-primary)' : amount > 0 ? 'var(--success)' : 'var(--text-primary)'
 
   return (
     <div className="transaction-mobile-card">
       <button type="button" className="transaction-mobile-detail" onClick={() => onClick?.(tx)}
         aria-disabled={!onClick} tabIndex={onClick ? 0 : -1}>
-        <div className="transaction-mobile-main">
+        <ActivityIcon category={tx.קטגוריה} name={tx.תיאור} bank={!!tx._settlement_status}/><div className="transaction-mobile-main">
           <div className="transaction-mobile-title-row">
             <span className="transaction-mobile-title">{tx.תיאור}</span>
             <span className="transaction-mobile-amount" style={{ color: amountColor }}>
               {formatCurrency(amount, tx._is_refund)}
             </span>
           </div>
+          <RowContext tx={tx}/>
           <div className="transaction-mobile-meta">
             {tx._is_refund && <span>זיכוי</span>}
             <span>{formatDate(tx.תאריך)}</span>
             {showBillingDate && <>
-              <span aria-hidden="true">·</span>
-              <span>{tx.תאריך_חיוב ? formatDate(tx.תאריך_חיוב) : 'תאריך חיוב לא זמין'}</span>
+              {tx.תאריך_חיוב?.slice(0,10) !== tx.תאריך?.slice(0,10) && <span> · {tx.תאריך_חיוב ? 'חיוב '+formatDate(tx.תאריך_חיוב) : 'תאריך חיוב לא זמין'}</span>}
             </>}
           </div>
         </div>
         <div className="transaction-mobile-footer">
-          <span className="transaction-mobile-category"><span aria-hidden="true">{get_icon(tx.קטגוריה)}</span>{tx.קטגוריה}</span>
+          <span className="transaction-mobile-category">{tx.קטגוריה}</span>
           {tx.הערות && <span className="transaction-mobile-notes" title={tx.הערות}>הערות</span>}
         </div>
       </button>

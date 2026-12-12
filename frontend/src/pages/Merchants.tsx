@@ -1,38 +1,22 @@
 import { useState, useEffect, useMemo } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { motion } from 'framer-motion'
-import { Store, ShoppingBag, Hash, TrendingUp, DollarSign, Users, Crown } from 'lucide-react'
+import ReportOwners from '../components/common/ReportOwners'
+import { Store, DollarSign, Users, Crown } from 'lucide-react'
 import { transactionsApi } from '../services/api'
 import { useDashboardFilterSelection } from '../context/FilterContext'
 import type { MerchantData } from '../services/types'
-import AnimatedNumber from '../components/ui/AnimatedNumber'
-import Card from '../components/ui/Card'
+import ActivityIcon from '../components/common/ActivityIcon'
 import Skeleton from '../components/ui/Skeleton'
-import Button from '../components/ui/Button'
-import MerchantChart from '../components/charts/MerchantChart'
 import EmptyState from '../components/common/EmptyState'
 import PageHeader from '../components/common/PageHeader'
 import WorkspaceMetrics from '../components/common/WorkspaceMetrics'
-import { formatCurrency, formatNumber } from '../utils/formatting'
+import { formatCurrency } from '../utils/formatting'
 
 /* ------------------------------------------------------------------ */
 /*  Constants                                                          */
 /* ------------------------------------------------------------------ */
 
 const COUNT_OPTIONS = [5, 8, 10, 15] as const
-
-const cardVariants = {
-  hidden: { opacity: 0, y: 16 },
-  visible: (i: number) => ({
-    opacity: 1,
-    y: 0,
-    transition: { delay: i * 0.06, duration: 0.35, ease: [0.4, 0, 0.2, 1] as const },
-  }),
-}
-
-/* ------------------------------------------------------------------ */
-/*  Loading skeleton                                                   */
-/* ------------------------------------------------------------------ */
 
 function MerchantsSkeleton() {
   return (
@@ -95,6 +79,7 @@ export default function Merchants() {
   const [searchParams] = useSearchParams()
   const sessionId = searchParams.get('session_id')
 
+  const [sort, setSort] = useState<'total'|'count'|'average'>('total')
   const [merchantCount, setMerchantCount] = useState<number>(8)
   const [merchantData, setMerchantData] = useState<MerchantData | null>(null)
   const [loading, setLoading] = useState(false)
@@ -155,7 +140,7 @@ export default function Merchants() {
   }
 
   // ── Loading ───────────────────────────────────────────────────────────
-  if (loading && !merchantData) {
+  if (loading) {
     return <MerchantsSkeleton />
   }
 
@@ -170,22 +155,24 @@ export default function Merchants() {
       <EmptyState
         icon="🏪"
         title="אין נתונים"
-        text="לא נמצאו נתוני בתי עסק בקובץ שהועלה"
+        text="לא נמצאו בתי עסק בסינון הזה"
+        action={<ReportOwners key={sessionId} sessionId={sessionId}/>}
       />
     )
   }
 
-  const { merchants } = merchantData
-
+  const merchants = [...merchantData.merchants].sort((a,b) => b[sort] - a[sort])
+  const peak = Math.max(1, ...merchants.map(m => Math.abs(m[sort])))
   return (
     <div style={{ direction: 'rtl' }}>
       <PageHeader
         title="בתי עסק"
         subtitle="ניתוח הוצאות לפי בתי עסק"
         icon={Store}
+        actions={<ReportOwners key={sessionId} sessionId={sessionId}/>}
       />
       <p style={{ margin: 'calc(var(--space-md) * -0.5) 0 var(--space-md)', fontSize: '0.75rem', color: 'var(--text-muted)' }}>
-        מוצג: כל התקופה · כל הבעלים
+        {['כל התקופה', owner === 'joint' ? 'משותף' : owner || 'כל הבעלים', dashboardCategory, ...subcategories].filter(Boolean).join(' · ')}
       </p>
 
       {summaryStats && (
@@ -196,217 +183,36 @@ export default function Merchants() {
             label: 'הכי תדיר',
             value: summaryStats.mostFrequent.name.replace(/ב(?=[A-Z])/g, 'ב-'),
             icon: Crown,
-            detail: `${summaryStats.mostFrequent.count} ביקורים`,
+            detail: `${summaryStats.mostFrequent.count} תנועות`,
           },
         ]} />
       )}
 
-      {/* ─── Section title ──────────────────────────────────────────── */}
-      <div className="section-header-v2">
-        <span>בתי עסק מובילים</span>
-      </div>
-
-      {/* ─── Count selector ─────────────────────────────────────────── */}
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          gap: '8px',
-          marginBottom: 'var(--space-lg)',
-          flexWrap: 'wrap',
-        }}
-      >
-        <span
-          style={{
-            fontSize: '0.875rem',
-            fontWeight: 500,
-            color: 'var(--text-secondary)',
-            marginLeft: '4px',
-          }}
-        >
-          הצג:
-        </span>
-        {COUNT_OPTIONS.map((n) => (
-          <Button
-            key={n}
-            variant={merchantCount === n ? 'primary' : 'secondary'}
-            size="sm"
-            style={{ minHeight: 40, minWidth: 44 }}
-            onClick={() => setMerchantCount(n)}
-          >
-            {n}
-          </Button>
-        ))}
-      </div>
-
-      {/* ─── Merchant chart ─────────────────────────────────────────── */}
-      <motion.div
-        initial={{ opacity: 0, y: 16 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.4 }}
-      >
-        <Card className="glass-card" padding="md">
-          <MerchantChart data={merchants} />
-        </Card>
-      </motion.div>
-
-      {/* ─── Merchant detail cards ──────────────────────────────────── */}
-      <div
-        className="section-header-v2"
-        style={{ marginTop: 'var(--space-xl)' }}
-      >
-        <span>פירוט בתי עסק</span>
-      </div>
-
-      <div
-        className="responsive-card-grid"
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 260px), 1fr))',
-          gap: 'var(--space-md)',
-        }}
-      >
-        {merchants.map((merchant, idx) => (
-          <motion.div
-            key={merchant.name}
-            custom={idx}
-            initial="hidden"
-            animate="visible"
-            variants={cardVariants}
-          >
-            <Card className="glass-card" hover>
-              {/* Merchant name header */}
-              <div
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: '10px',
-                  marginBottom: '14px',
-                }}
-              >
-                <div
-                  style={{
-                    width: 40,
-                    height: 40,
-                    borderRadius: 10,
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'center',
-                    background: 'rgba(129, 140, 248, 0.12)',
-                    flexShrink: 0,
-                  }}
-                >
-                  <Store size={20} style={{ color: 'var(--accent)'  }} />
-                </div>
-                <h3
-                  style={{
-                    margin: 0,
-                    fontSize: '0.9375rem',
-                    fontWeight: 700,
-                    color: 'var(--text-primary)',
-                    overflow: 'hidden',
-                    overflowWrap: 'anywhere',
-                    display: '-webkit-box',
-                    WebkitLineClamp: 2,
-                    WebkitBoxOrient: 'vertical',
-                  }}
-                  title={merchant.name}
-                >
-                  {merchant.name}
-                </h3>
-              </div>
-
-              {/* Stats */}
-              <div
-                style={{
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: '8px',
-                }}
-              >
-                {/* Total spent */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <ShoppingBag
-                    size={14}
-                    style={{ color: 'var(--text-muted)', flexShrink: 0 }}
-                  />
-                  <span
-                    style={{
-                      fontSize: '0.8125rem',
-                      color: 'var(--text-secondary)',
-                    }}
-                  >
-                    {"סה\"כ:"}
-                  </span>
-                  <span
-                    style={{
-                      fontSize: '0.875rem',
-                      fontWeight: 700,
-                      color: 'var(--text-primary)',
-                      marginRight: 'auto',
-                    }}
-                  >
-                    <AnimatedNumber value={merchant.total} formatter={formatCurrency} />
-                  </span>
-                </div>
-
-                {/* Visit count */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <Hash
-                    size={14}
-                    style={{ color: 'var(--text-muted)', flexShrink: 0 }}
-                  />
-                  <span
-                    style={{
-                      fontSize: '0.8125rem',
-                      color: 'var(--text-secondary)',
-                    }}
-                  >
-                    ביקורים:
-                  </span>
-                  <span
-                    style={{
-                      fontSize: '0.875rem',
-                      fontWeight: 600,
-                      color: 'var(--text-primary)',
-                      marginRight: 'auto',
-                      fontVariantNumeric: 'tabular-nums',
-                    }}
-                  >
-                    {formatNumber(merchant.count)}
-                  </span>
-                </div>
-
-                {/* Average per visit */}
-                <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <TrendingUp
-                    size={14}
-                    style={{ color: 'var(--text-muted)', flexShrink: 0 }}
-                  />
-                  <span
-                    style={{
-                      fontSize: '0.8125rem',
-                      color: 'var(--text-secondary)',
-                    }}
-                  >
-                    ממוצע לביקור:
-                  </span>
-                  <span
-                    style={{
-                      fontSize: '0.875rem',
-                      fontWeight: 600,
-                      color: 'var(--text-primary)',
-                      marginRight: 'auto',
-                    }}
-                  >
-                    <AnimatedNumber value={merchant.average} formatter={formatCurrency} />
-                  </span>
-                </div>
-              </div>
-            </Card>
-          </motion.div>
-        ))}
-      </div>
+      <section className="rank-board">
+        <header className="desk-title">
+          <h2>בתי העסק המובילים בהוצאה נטו</h2>
+          <div className="view-pills" aria-label="מספר בתי עסק">
+            {COUNT_OPTIONS.map(n => <button key={n} aria-pressed={merchantCount === n} onClick={()=>setMerchantCount(n)}>{n}</button>)}
+          </div>
+        </header>
+        <div className="view-pills" aria-label="מיון בתי העסק המוצגים">
+          {([['total','הוצאה נטו'],['count','מספר תנועות'],['average','ממוצע לתנועה']] as const).map(([id,label])=>
+            <button key={id} aria-pressed={sort===id} onClick={()=>setSort(id)}>{label}</button>)}
+        </div>
+        <small>המיון חל על הרשימה המוצגת. מספר התנועות כולל גם זיכויים.</small>
+        {merchants.map((merchant,index) =>
+          <div className="rank-row" key={merchant.name}>
+            <span>{index+1}</span>
+            <ActivityIcon category="" name={merchant.name}/>
+            <div><strong>{merchant.name}</strong>
+              <div className="rank-track"><i style={{width:Math.abs(merchant[sort])/peak*100+'%'}}/></div>
+            </div>
+            <div><small>תנועות</small>{merchant.count}</div>
+            <div><small>ממוצע</small><bdi dir="ltr">{formatCurrency(merchant.average)}</bdi></div>
+            <div><small>נטו</small><bdi dir="ltr">{formatCurrency(merchant.total)}</bdi></div>
+          </div>
+        )}
+      </section>
     </div>
   )
 }

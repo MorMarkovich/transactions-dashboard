@@ -2,6 +2,8 @@
 API routes for transactions dashboard
 """
 import uuid
+import hashlib
+from threading import RLock
 import functools
 import re
 import os
@@ -35,6 +37,7 @@ from ..services.data_processor import (
     drop_neutral_financing, match_refunds,
 )
 from ..services.source_identity import restore_deduplication_key
+from ..services.statement_view import spending_breakdown, statement_view
 from ..services.settlement_reconciliation import classify_settlements, imported_bank_outflows, reconciliation_totals
 from ..services.transaction_amounts import (
     SALARY_CATEGORY, detect_refunds, income_mask, refund_mask, salary_income_mask, spending_mask, spending_rows,
@@ -122,35 +125,55 @@ MAX_SESSIONS_PER_USER = max(2, int(os.environ.get("MAX_SESSIONS_PER_USER", "12")
 SESSION_TTL_SECONDS = max(300, int(os.environ.get("SESSION_TTL_SECONDS", "21600")))
 
 
+_session_lock = RLock()
+MAX_VIEWS_PER_BASE = 4
+
+
 def _remove_session(session_id: str) -> None:
-    sessions.pop(session_id, None)
-    SESSION_CREATED_AT.pop(session_id, None)
-    SESSION_CUSTOM_CATS.pop(session_id, None)
-    AI_PROGRESS.pop(session_id, None)
-    unbind_session(session_id)
+    with _session_lock:
+        # Ending a session also retires any filtered copies of its data.
+        for sid in [session_id, *(key for key in sessions if key.startswith(session_id + "::"))]:
+            sessions.pop(sid, None)
+            SESSION_CREATED_AT.pop(sid, None)
+            SESSION_CUSTOM_CATS.pop(sid, None)
+            AI_PROGRESS.pop(sid, None)
+            unbind_session(sid)
 
 
 def _store_session(session_id: str, df: pd.DataFrame) -> None:
-    """Store a user-owned session and evict that user's stale/oldest entries."""
+    """Keep concurrent filters independent without evicting their base on churn."""
     user_id = current_user_id()
     if not user_id:
         raise HTTPException(status_code=401, detail="Authentication required")
-    now = time.monotonic()
+    with _session_lock:
+        now = time.monotonic()
+        for sid, created in list(SESSION_CREATED_AT.items()):
+            if now - created > SESSION_TTL_SECONDS:
+                _remove_session(sid)
 
-    for sid, created in list(SESSION_CREATED_AT.items()):
-        if now - created > SESSION_TTL_SECONDS:
+        base, scoped, _ = session_id.partition("::")
+        if scoped and base not in sessions:
+            raise HTTPException(status_code=404, detail="Session not found")
+        sessions[session_id] = df
+        SESSION_CREATED_AT[session_id] = now
+        bind_session(session_id, user_id)
+
+        owned = sorted(
+            (sid for sid in SESSION_CREATED_AT if session_owner(sid) == user_id),
+            key=SESSION_CREATED_AT.get,
+        )
+        views = [sid for sid in owned if sid.startswith(base + "::")]
+        for sid in views[:-MAX_VIEWS_PER_BASE]:
             _remove_session(sid)
 
-    sessions[session_id] = df
-    SESSION_CREATED_AT[session_id] = now
-    bind_session(session_id, user_id)
+        # Apply the existing per-user FIFO cap, protecting the active base
+        # even when other tabs have filled all available slots.
+        for sid in owned:
+            if sum(key in SESSION_CREATED_AT for key in owned) <= MAX_SESSIONS_PER_USER:
+                break
+            if sid not in (base, session_id):
+                _remove_session(sid)
 
-    owned = sorted(
-        (sid for sid in SESSION_CREATED_AT if session_owner(sid) == user_id),
-        key=lambda sid: SESSION_CREATED_AT[sid],
-    )
-    for sid in owned[:-MAX_SESSIONS_PER_USER]:
-        _remove_session(sid)
 
 # Directory for uploaded files
 UPLOAD_DIR = "uploads"
@@ -643,6 +666,7 @@ def restore_session(body: RestoreSessionRequest):
         # (which can no longer rely on isna() but still uses the explicit
         # marker for new uploads).
         if 'תאריך_חיוב' in df.columns and 'תאריך' in df.columns:
+            df['_billing_date_imputed'] = df['תאריך_חיוב'].isna()
             df['תאריך_חיוב'] = df['תאריך_חיוב'].fillna(df['תאריך'])
             df['חודש_חיוב'] = df['תאריך_חיוב'].dt.strftime('%m/%Y')
 
@@ -1089,6 +1113,22 @@ def rename_category(body: RenameCategoryRequest):
     }
 
 
+LedgerKind = Literal["all", "spending", "refunds", "settlements"]
+
+
+def _ledger_kind(df: pd.DataFrame, kind: LedgerKind) -> pd.DataFrame:
+    """Apply the same inclusion policy before list pagination and Excel export."""
+    if df.empty or kind == "all":
+        return df
+    if kind == "settlements":
+        if '_settlement_status' not in df:
+            return df.iloc[0:0]
+        return df.loc[df['_settlement_status'].isin(('bank_only', 'unresolved', 'matched_import'))]
+    included = drop_neutral_financing(df)
+    mask = refund_mask(included) if kind == "refunds" else spending_mask(included)
+    return included.loc[mask]
+
+
 @router.get("/transactions")
 @_offload
 def get_transactions(
@@ -1107,6 +1147,7 @@ def get_transactions(
     month: Optional[str] = None,
     date_type: Literal["transaction", "billing"] = "transaction",
     hide_salary: bool = False,
+    ledger_kind: LedgerKind = "all",
 ):
     """Get transactions with filters"""
     if sessionId not in sessions:
@@ -1116,6 +1157,7 @@ def get_transactions(
     partial_months = _partial_spending_months(df, date_type)
     if hide_salary:
         df = df.loc[~salary_income_mask(df)]
+    df = _ledger_kind(df, ledger_kind)
 
     # Apply filters
     if month:
@@ -1485,7 +1527,8 @@ def scope_session(body: ScopeSessionRequest):
     the base session. The filtered session is rebuilt from the base on every
     call, so it always reflects the latest edits."""
     base = body.session_id
-    if base not in sessions:
+    source = sessions.get(base)
+    if source is None or "::" in base:
         raise HTTPException(status_code=404, detail="Session not found")
     owner = (body.owner or '').strip()
     category = (body.category or '').strip()
@@ -1494,7 +1537,7 @@ def scope_session(body: ScopeSessionRequest):
         subcategories = [body.subcategory.strip()]
     if not owner and not category and not subcategories:
         return {"session_id": base}
-    df = sessions[base].copy()
+    df = source.copy()
     # A filtered view may omit a bank debit while retaining related card rows.
     # Carry period flags only, never amounts from outside the selected scope.
     df.attrs['partial_spending_months'] = {
@@ -1505,18 +1548,15 @@ def scope_session(body: ScopeSessionRequest):
         df = df[df['קטגוריה'] == category]
     if subcategories and 'קטגוריה_משנה' in df.columns:
         df = df[df['קטגוריה_משנה'].fillna('').astype(str).isin(subcategories)]
-    scope_parts = [f"owner={owner}" if owner else '', f"category={category}" if category else '', f"subcategories={','.join(subcategories)}" if subcategories else '']
-    scoped_id = f"{base}::{'&'.join(part for part in scope_parts if part)}"
-    # Filter changes can create many short-lived scoped views. Keep only the
-    # current base session's newest view so the per-user session cap never
-    # evicts the base session and leaves the dashboard stuck on stale data.
-    for existing_id in list(sessions):
-        if existing_id.startswith(f"{base}::") and existing_id != scoped_id:
-            _remove_session(existing_id)
-    _store_session(scoped_id, df.reset_index(drop=True))
-    # The scoped view keeps the base session's custom categories valid.
-    if base in SESSION_CUSTOM_CATS:
-        SESSION_CUSTOM_CATS[scoped_id] = SESSION_CUSTOM_CATS[base]
+    # Opaque ids keep owner names out of request URLs and avoid collisions
+    # between literal punctuation in labels and the filter delimiters.
+    filters = _json.dumps([owner, category, sorted(subcategories)]).encode()
+    scoped_id = f"{base}::{hashlib.sha256(filters).hexdigest()}"
+    view = df.reset_index(drop=True)
+    with _session_lock:
+        _store_session(scoped_id, view)
+        if base in SESSION_CUSTOM_CATS:
+            SESSION_CUSTOM_CATS[scoped_id] = SESSION_CUSTOM_CATS[base]
     return {"session_id": scoped_id}
 
 
@@ -2066,6 +2106,7 @@ def export_transactions(
     month: Optional[str] = None,
     date_type: Literal["transaction", "billing"] = "transaction",
     hide_salary: bool = False,
+    ledger_kind: LedgerKind = "all",
 ):
     """Export transactions to Excel"""
     if sessionId not in sessions:
@@ -2075,6 +2116,7 @@ def export_transactions(
     partial_months = _partial_spending_months(df, date_type)
     if hide_salary:
         df = df.loc[~salary_income_mask(df)]
+    df = _ledger_kind(df, ledger_kind)
     
     # Apply filters
     if month:
@@ -2970,6 +3012,14 @@ def _cumulative_expenses(expenses: pd.DataFrame, month: str, date_type: str, tod
     return [round(_sanitize(float(amount)), 2) for amount in running]
 
 
+@router.get("/card-statements")
+@_offload
+def get_card_statements(sessionId: str = Query(...)):
+    if sessionId not in sessions:
+        raise HTTPException(status_code=404, detail="Session not found")
+    return statement_view(sessions[sessionId])
+
+
 @router.get("/charts/v2/month-overview")
 @_offload
 def get_month_overview(
@@ -3026,6 +3076,7 @@ def get_month_overview(
         "total_expenses": total_expenses,
         "total_income": total_income,
         "transaction_count": int(len(expenses)),
+        "breakdown": spending_breakdown(scoped),
         **({"settlements": reconciliation} if reconciliation else {}),
         **({"spending_partial": True} if spending_partial else {}),
         **({"imported_bank_outflow": cash_outflow} if cash_outflow else {}),

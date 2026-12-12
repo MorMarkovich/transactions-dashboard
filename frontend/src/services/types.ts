@@ -8,6 +8,8 @@ export interface Transaction {
   קטגוריה: string;
   קטגוריה_משנה?: string;
   _is_refund?: boolean;
+  _settlement_status?: 'matched_import' | 'unresolved' | 'bank_only' | '';
+  _owner?: string;
   _refund_charge?: { date: string; amount: number } | null;
   סכום: number;
   סכום_מוחלט?: number;
@@ -125,6 +127,7 @@ export interface DonutChartData {
 
 export interface TransactionFilters {
   hide_salary?: boolean;
+  ledger_kind?: 'all' | 'spending' | 'refunds' | 'settlements';
   month?: string;
   date_type?: 'transaction' | 'billing';
   start_date?: string;
@@ -326,7 +329,26 @@ export interface MonthOverviewCategory {
   income: number
 }
 
+export interface CardCycle {
+  owner: string
+  issuer: string
+  card: number | null
+  last_four: string | null
+  billing_date: string
+  charges_cents: number
+  credits_cents: number
+  spending_cents: number
+  rows: { day: string; merchant: string; amount_cents: number; included: boolean; category: string }[]
+}
+
+export interface CardStatements {
+  skipped: number
+  pending: number
+  cycles: CardCycle[]
+}
+
 export interface MonthOverviewData {
+  breakdown?: { debits_cents: number; refunds_cents: number; possible_salary_repeats: number; possible_debit_repeats: number } | null
   month: string
   spending_partial?: boolean
   categories: MonthOverviewCategory[]

@@ -23,7 +23,7 @@ const questions = [
 ]
 
 export default function Landing() {
-  const [view, setView] = useState<'overview' | 'activity'>('overview')
+  const [view, setView] = useState<'overview' | 'activity' | 'audit'>('overview')
 
   return (
     <div className="pinkas-landing" dir="rtl">
@@ -39,8 +39,8 @@ export default function Landing() {
       <main id="main-content" className="pinkas-public-width">
         <div className="landing-hero">
           <div className="landing-intro">
-            <h1>כל הכסף שלכם.<br /><span>תמונה אחת ברורה.</span></h1>
-            <p>הכנסות, הוצאות ועסקאות במקום אחד. ראו לאן הכסף הולך, מה השתנה מהחודש שעבר ואיפה אתם עומדים מול התקציב.</p>
+            <h1>כמה הוצאנו<br /><span>החודש?</span></h1>
+            <p>עברו מהסכום החודשי לעסקה בודדת, בדקו מה ירד בבנק וראו כמה נשאר בתקציב המשפחתי.</p>
             <div className="landing-actions">
               <Link to="/login?mode=register" className="pinkas-primary-action">פתיחת חשבון <ArrowLeft size={18} aria-hidden="true" /></Link>
               <a href="#preview" className="landing-demo-link">הצצה לדשבורד <ArrowDown size={16} aria-hidden="true" /></a>
@@ -52,6 +52,7 @@ export default function Landing() {
               <div className="landing-switcher" aria-label="תצוגת הדגמה">
                 <button type="button" aria-pressed={view === 'overview'} onClick={() => setView('overview')}>סקירה</button>
                 <button type="button" aria-pressed={view === 'activity'} onClick={() => setView('activity')}>עסקאות</button>
+                <button type="button" aria-pressed={view === 'audit'} onClick={() => setView('audit')}>איך חישבנו?</button>
               </div>
               <span>נתוני דוגמה</span>
             </div>
@@ -67,6 +68,15 @@ export default function Landing() {
                   <div><span>הכנסות</span><strong dir="ltr">₪12,800</strong></div>
                   <div><span>הכנסות פחות הוצאות</span><strong dir="ltr">₪4,340</strong></div>
                 </div>
+              </div>
+            ) : view==='audit' ? (
+              <div className="landing-preview-body intro-audit">
+                <h2>מאיפה הגיע הסכום?</h2>
+                <div>הוצאות ששולמו ישירות בבנק <bdi dir="ltr">₪3,200</bdi></div>
+                <div>עסקאות בכרטיסי אשראי <bdi dir="ltr">₪5,460</bdi></div>
+                <div>פחות זיכויים בכרטיס <bdi dir="ltr">₪200</bdi></div>
+                <div>סך הוצאות החודש <strong dir="ltr">₪8,460</strong></div>
+                <p>חיוב חברת האשראי בעו״ש כבר מיוצג בפירוט הכרטיס ולכן נספר פעם אחת.</p>
               </div>
             ) : (
               <div className="landing-preview-body landing-activity">
