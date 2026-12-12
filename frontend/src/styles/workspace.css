@@ -205,7 +205,7 @@ body:has(.pinkas-workspace) {
   --finance-income: var(--chart-2);
 }
 .pinkas-workspace .finance-balance {
-  background: linear-gradient(135deg, var(--accent-muted), var(--bg-card) 70%);
+  background: var(--bg-card);
   border-radius: var(--pinkas-panel-radius);
 }
 .pinkas-workspace .finance-balance :is(strong, bdi) { font-variant-numeric: tabular-nums; }
@@ -316,7 +316,27 @@ body:has(.pinkas-workspace) {
   align-items: center;
   gap: 8px;
 }
-.pinkas-workspace .ledger-controls .date-chips { margin: 0; }
+.pinkas-workspace .ledger-controls .date-chips {
+  margin: 0;
+  padding: 4px;
+  gap: 3px;
+  background: var(--bg-input);
+}
+.pinkas-workspace .ledger-controls .date-chips button { min-height: 44px; }
+.pinkas-workspace .ledger-controls .date-chips button[aria-pressed='true'] {
+  box-shadow: inset 0 0 0 1px var(--border-accent);
+  font-weight: 730;
+}
+.pinkas-workspace .transactions-page > .workspace-metrics > .workspace-metric {
+  border-radius: 13px;
+  box-shadow: none;
+  background: color-mix(in srgb, var(--accent-muted) 25%, var(--bg-card));
+}
+.pinkas-workspace .transactions-page > .section-header-v2 {
+  margin-block: 0 9px;
+  padding-block-start: 10px;
+  border-block-start: 1px solid var(--border);
+}
 .pinkas-workspace .ledger-controls .ledger-export { min-height: 40px; }
 .pinkas-workspace .tx-analysis { margin-block: 18px 0; }
 .pinkas-workspace .tx-analysis > summary {
