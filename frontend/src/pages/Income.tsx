@@ -18,6 +18,14 @@ import type { IncomeAnalysisData, IncomeTransactionDetail, Transaction } from '.
 import { formatCurrency, formatDate, hebOwner } from '../utils/formatting'
 
 export default function Income() {
+  const scope = useDashboardFilterSelection()
+  const [params] = useSearchParams()
+  // A failed or slow owner change must not expose the previous owner's
+  // results, available sources or expanded transaction under the new name.
+  return <IncomeView key={JSON.stringify([params.get('session_id'), scope])} />
+}
+
+function IncomeView() {
   const { owner, category: dashboardCategory, subcategories } = useDashboardFilterSelection()
   const [params] = useSearchParams(); const sessionId = params.get('session_id')
   const categoryColor = useCategoryColor()
@@ -73,7 +81,7 @@ export default function Income() {
 
   return (
     <div className="income-page" dir="rtl">
-      <PageHeader title="הכנסות" subtitle="מקורות הכנסה, מגמות לאורך זמן ופירוט לפי עסקה" icon={Wallet} actions={owners.length>1 && <OwnerSwitch owners={owners}/>} />
+      <PageHeader title="הכנסות" subtitle="מקורות הכנסה, מגמות לאורך זמן ופירוט לפי עסקה" icon={Wallet} actions={(owners.length>1 || owner) && <OwnerSwitch owners={owners}/>} />
       {!sessionId ? (
         <EmptyState icon="💰" title="אין נתונים להצגה" text="טענו עסקאות כדי לעקוב אחרי ההכנסות" />
       ) : loading && !data ? (

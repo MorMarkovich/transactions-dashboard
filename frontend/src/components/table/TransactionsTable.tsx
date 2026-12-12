@@ -11,6 +11,8 @@ interface TransactionsTableProps {
   total: number
   page: number
   pageSize: number
+  sort?: LedgerSort
+  onSort?: (sort: LedgerSort) => void
   onPageChange: (page: number) => void
   onRowClick?: (transaction: Transaction, edit?: boolean) => void
   showBillingDate?: boolean
@@ -143,6 +145,7 @@ const MobileTransactionCard = memo(function MobileTransactionCard({
 // ─── Sortable column header ───────────────────────────────────────────
 type SortField = 'תאריך' | 'סכום' | 'קטגוריה' | 'תיאור'
 type SortDir = 'asc' | 'desc'
+export interface LedgerSort { sort_by: SortField; sort_order: SortDir }
 
 // ─── Sort header component ────────────────────────────────────────────
 function SortHeader({
@@ -197,6 +200,8 @@ export default function TransactionsTable({
   total,
   page,
   pageSize,
+  sort,
+  onSort,
   onPageChange,
   onRowClick,
   showBillingDate,
@@ -210,8 +215,10 @@ export default function TransactionsTable({
   const canGoNext = page < totalPages
 
   // Local sort state
-  const [sortField, setSortField] = useState<SortField | null>(null)
-  const [sortDir, setSortDir] = useState<SortDir>('asc')
+  const [localField, setSortField] = useState<SortField | null>(null)
+  const [localDir, setSortDir] = useState<SortDir>('asc')
+  const sortField = sort?.sort_by ?? localField
+  const sortDir = sort?.sort_order ?? localDir
 
   // Virtual scroll state
   const scrollContainerRef = useRef<HTMLDivElement>(null)
@@ -236,7 +243,7 @@ export default function TransactionsTable({
 
   // Client-side sort
   const sortedTransactions = useMemo(() => {
-    if (!sortField) return transactions
+    if (onSort || !sortField) return transactions
     const sorted = [...transactions].sort((a, b) => {
       const valA = a[sortField]
       const valB = b[sortField]
@@ -248,7 +255,7 @@ export default function TransactionsTable({
       return sortDir === 'asc' ? strA.localeCompare(strB, 'he') : strB.localeCompare(strA, 'he')
     })
     return sorted
-  }, [transactions, sortField, sortDir])
+  }, [transactions, sortField, sortDir, onSort])
 
   // Virtual scroll calculations
   const startIndex = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN)
@@ -260,15 +267,13 @@ export default function TransactionsTable({
   const useVirtualScroll = sortedTransactions.length > 100
 
   const handleSort = useCallback((field: SortField) => {
-    setSortField((prev) => {
-      if (prev === field) {
-        setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))
-        return field
-      }
-      setSortDir('asc')
-      return field
-    })
-  }, [])
+    const next = sortField === field && sortDir === 'asc' ? 'desc' : 'asc'
+    if (onSort) onSort({ sort_by: field, sort_order: next })
+    else {
+      setSortField(field)
+      setSortDir(next)
+    }
+  }, [sortField, sortDir, onSort])
 
   if (transactions.length === 0 && total === 0) {
     return (

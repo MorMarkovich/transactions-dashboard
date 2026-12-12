@@ -1,7 +1,7 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Receipt, Hash, DollarSign, Calculator, TrendingDown, TrendingUp, ArrowDownRight, ArrowUpRight, BarChart3, ChevronDown } from 'lucide-react'
-import TransactionsTable from '../components/table/TransactionsTable'
+import TransactionsTable, { type LedgerSort } from '../components/table/TransactionsTable'
 import TransactionDrawer from '../components/table/TransactionDrawer'
 import AdvancedFilters from '../components/table/AdvancedFilters'
 import EmptyState from '../components/common/EmptyState'
@@ -18,7 +18,7 @@ import { formatCurrency, formatNumber, formatPercent, formatDate } from '../util
 import { formatMonthLabel } from '../utils/monthComparison'
 import { get_icon } from '../utils/constants'
 import { useDashboardFilters } from '../context/FilterContext'
-import type { Transaction, TransactionFilters } from '../services/types'
+import type { Transaction, TransactionFilters, TransactionResponse } from '../services/types'
 
 // ---------------------------------------------------------------------------
 // Date chip configuration
@@ -90,7 +90,9 @@ const DATE_CHIPS: DateChip[] = [
 export default function Transactions() {
   const [searchParams] = useSearchParams()
   const { owner } = useDashboardFilters()
-  const scope = JSON.stringify(['session_id', 'month', 'date_type'].map(key => searchParams.get(key)).concat(owner))
+  // Clearing the dashboard month must not remount the table and discard
+  // the date range just selected. Owner changes still reset the scope.
+  const scope = JSON.stringify([searchParams.get('session_id'), owner])
   return <TransactionsView key={scope} />
 }
 
@@ -150,7 +152,13 @@ function TransactionsView() {
     maxAmount?: number
   }>(category ? { category } : ((saved?.filters as object) ?? {}))
 
+  const activeCategory = category || filters.category || ''
   const [initialFilters] = useState(filters)
+  const changeCategory = (value: string) => {
+    setCategory(value)
+    setFilters(prev => ({ ...prev, category: value || undefined }))
+    setPage(1)
+  }
 
   // Date chip state
   const [dateChipSelection, setDateChipSelection] = useState(saved?.chip || 'all')
@@ -180,9 +188,12 @@ function TransactionsView() {
   const [exporting, setExporting] = useState(false)
   const [exportError, setExportError] = useState<string | null>(null)
 
+  const [sort,setSort] = useState<LedgerSort>()
+  const [settlements,setSettlements] = useState<TransactionResponse['settlements']>()
   const [kind,setKind] = useState<NonNullable<TransactionFilters['ledger_kind']>>('all')
   const apiFilters = useMemo(() => ({
     hide_salary: true,
+    ...sort,
     ...(kind !== 'all' && { ledger_kind:kind }),
     ...(month && { month, date_type: monthBasis }),
     category: category || filters.category,
@@ -191,7 +202,7 @@ function TransactionsView() {
     end_date: filters.endDate,
     min_amount: filters.minAmount,
     max_amount: filters.maxAmount,
-  } satisfies TransactionFilters), [category, filters, month, monthBasis, kind])
+  } satisfies TransactionFilters), [category, filters, month, monthBasis, kind, sort])
 
   // ---- Effect 1: fetch categories once on sessionId change ----------------
   useEffect(() => {
@@ -268,6 +279,7 @@ function TransactionsView() {
         if (controller.signal.aborted) return
         setTransactions(response.transactions)
         setTotal(response.total)
+        setSettlements(response.settlements)
         setServerTotalAmount(response.total_amount ?? 0)
         setServerAvg(response.avg_transaction ?? 0)
         setExpenseCount(response.expense_count ?? 0)
@@ -333,11 +345,11 @@ function TransactionsView() {
 
   const handleFilterChange = useCallback(
     (newFilters: { search?: string; category?: string; startDate?: string; endDate?: string; minAmount?: number; maxAmount?: number }) => {
-      setFilters(newFilters)
+      setFilters({ ...newFilters, category: activeCategory || undefined })
       setPage(1)
       if (newFilters.startDate || newFilters.endDate) clearDashboardMonth()
     },
-    [clearDashboardMonth],
+    [clearDashboardMonth, activeCategory],
   )
 
   const handleDateChipClick = useCallback(
@@ -441,19 +453,23 @@ function TransactionsView() {
             <div>
               <strong>סינון קטגוריות</strong>
             </div>
-            {(Boolean(category) || subcategories.length > 0) && <button type="button" className="filter-clear-button" onClick={clearFilters}>נקה הכל</button>}
+            {(Boolean(activeCategory) || subcategories.length > 0) && <button type="button" className="filter-clear-button" onClick={() => {
+              clearFilters()
+              setFilters(prev => ({ ...prev, category: undefined }))
+              setPage(1)
+            }}>נקה הכל</button>}
           </div>
           <div className="dashboard-filter-fields">
             <label>
               <span>קטגוריה</span>
-              <Select ariaLabel="קטגוריה" options={[{ value: '', label: 'כל הקטגוריות' }, ...categories.map((item) => ({ value: item, label: `${get_icon(item)} ${item}` }))]} value={category} onChange={setCategory} />
+              <Select ariaLabel="קטגוריה" options={[{ value: '', label: 'כל הקטגוריות' }, ...categories.map((item) => ({ value: item, label: `${get_icon(item)} ${item}` }))]} value={activeCategory} onChange={changeCategory} />
             </label>
             <label>
               <span>תת-קטגוריה</span>
-              <MultiSelect options={subcategoryMap[category] ?? []} value={subcategories} onChange={setSubcategories} placeholder="כל תתי-הקטגוריות" ariaLabel="בחירת מספר תתי-קטגוריות" disabled={!category} />
+              <MultiSelect options={subcategoryMap[activeCategory] ?? []} value={subcategories} onChange={setSubcategories} placeholder="כל תתי-הקטגוריות" ariaLabel="בחירת מספר תתי-קטגוריות" disabled={!activeCategory} />
             </label>
           </div>
-          {(Boolean(category) || subcategories.length > 0) && <div className="active-filter-summary">מציג: {joinActiveFilters(category, subcategories)}</div>}
+          {(Boolean(activeCategory) || subcategories.length > 0) && <div className="active-filter-summary">מציג: {joinActiveFilters(activeCategory, subcategories)}</div>}
         </section>
 
         {/* ── Quick Date Filter Chips ───────────────────────────────────── */}
@@ -473,7 +489,14 @@ function TransactionsView() {
       </details>
       </div>
       {!loading && total > 0 && (
-        <WorkspaceMetrics label="סיכום עסקאות בסינון" metrics={[
+        <WorkspaceMetrics label="סיכום עסקאות בסינון" metrics={kind === 'settlements' ? [
+          { label: 'מספר חיובים', value: formatNumber(stats.count), icon: Hash },
+          { label: 'סך חיובי האשראי בבנק', value: settlements ? formatCurrency((settlements.matched_import_cents + settlements.unresolved_cents + settlements.bank_only_cents) / 100) : '—', icon: TrendingDown },
+          { label: 'מתוכם נכללו בהוצאות', value: formatCurrency(stats.totalExpenses), icon: Receipt },
+        ] : kind === 'refunds' ? [
+          { label: 'מספר זיכויים', value: formatNumber(stats.count), icon: Hash },
+          { label: 'סך זיכויים', value: formatCurrency(Math.abs(stats.totalExpenses)), icon: TrendingUp, tone: 'positive' },
+        ] : [
           { label: 'סה"כ עסקאות', value: formatNumber(stats.count), icon: Hash },
           { label: spendingPartial ? 'הוצאות (סיכום חלקי)' : 'הוצאות', value: formatCurrency(stats.totalExpenses), icon: TrendingDown, tone: 'negative', detail: `${formatNumber(stats.expenseCount)} עסקאות` },
           { label: 'הכנסות ללא שכר', value: formatCurrency(stats.totalIncome), icon: TrendingUp, tone: 'positive', detail: `${formatNumber(stats.incomeCount)} עסקאות` },
@@ -502,6 +525,8 @@ function TransactionsView() {
           page={total > 0 ? Math.min(page, totalPages) : page}
           pageSize={pageSize}
           onPageChange={handlePageChange}
+          sort={sort}
+          onSort={next => { setSort(next); setPage(1) }}
           onRowClick={(tx, edit) => {
             setSelectedTransaction(tx)
             setStartEditing(!!edit)
@@ -511,7 +536,7 @@ function TransactionsView() {
         />
       )}
 
-      {total > 0 && (
+      {total > 0 && kind !== 'refunds' && kind !== 'settlements' && (
         <details className="tx-analysis">
           <summary>
             <BarChart3 size={17} aria-hidden="true" />

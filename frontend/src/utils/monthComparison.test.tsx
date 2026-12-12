@@ -45,7 +45,8 @@ it('labels incomplete spending when bank settlements do not have a reliable matc
   }}} />)
   const notice = screen.getByRole('status')
   expect(notice.textContent).toContain('220.32')
-  expect(notice.textContent).toContain('אינם כלולים בסך ההוצאות')
+  expect(notice.textContent).toContain('גובה הפער עדיין לא ידוע')
+  expect(notice.textContent).toContain('לא נוספו שוב להוצאות')
 })
 
 
@@ -76,4 +77,38 @@ it('shows a partial scope notice without leaking the excluded owner amount', () 
   expect(screen.getByRole('status')).toHaveTextContent('יש חיובי אשראי בבנק')
   expect(screen.getByRole('status')).not.toHaveTextContent('₪')
   expect(screen.getByText('לא זמין: סיכום הוצאות חלקי')).toBeVisible()
+})
+
+const bankRows = [
+  { issuer: 'דוגמה', day: '2026-10-02', detail_owner: 'א', bank_cents: 10000, detail_cents: 10972, included_cents: 8972 },
+  { issuer: 'דוגמה', day: '2026-10-10', detail_owner: 'ב', bank_cents: 2520, detail_cents: 3095, included_cents: 3095 },
+]
+const unlinked = { ...current, spending_partial: true, settlement_comparisons: bankRows, settlements: {
+  currency: 'ILS' as const, matched_import_cents: 0, unresolved_cents: 12520, bank_only_cents: 700,
+} }
+
+it('distinguishes bank charges from the gap and from included spending', () => {
+  render(<MonthlyPulse {...props} overview={unlinked}/>)
+  const message = screen.getByRole('status')
+  expect(message).toHaveTextContent(/15.47.*יותר/)
+  for (const amount of ['125.20', '140.67', '120.67']) expect(message).toHaveTextContent(amount)
+  fireEvent.click(screen.getByText('פירוט לפי מועד חיוב'))
+  expect(screen.getByText(/^9\.72$/u, {normalizer: s => s.replace(/[^0-9.]/g, '')})).toBeVisible()
+  expect(screen.getByText(/5\.75/)).toBeVisible()
+  expect(screen.getByText('לא זמין: סיכום הוצאות חלקי')).toBeVisible()
+})
+
+it('does not turn offsetting gaps into a verified match', () => {
+  const rows = [{...bankRows[0],detail_cents:10100},{...bankRows[1],detail_cents:2420}]
+  render(<MonthlyPulse {...props} overview={{...unlinked,settlement_comparisons:rows}}/>)
+  expect(screen.getByRole('status')).toHaveTextContent('יש פערים בין מועדי החיוב')
+})
+
+it('hides all account comparison amounts on owner, category or transaction filters', () => {
+  const {rerender} = render(<MonthlyPulse {...props} owner="א" overview={unlinked}/>)
+  for (const extra of [{owner:'א'},{category:'אוכל'},{dateType:'transaction' as const}]) {
+    rerender(<MonthlyPulse {...props} {...extra} overview={unlinked}/>)
+    expect(screen.getByRole('status')).not.toHaveTextContent('₪')
+    expect(screen.queryByText('פירוט לפי מועד חיוב')).toBeNull()
+  }
 })

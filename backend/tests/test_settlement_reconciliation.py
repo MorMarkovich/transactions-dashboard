@@ -150,7 +150,9 @@ def test_partial_chart_ledger_and_export_keep_the_same_spending_caveat():
             assert summary[0][2] == 'הוצאות (סיכום חלקי)'
             assert len(list(workbook['עסקאות'].values)) == 3
             assert summary[1][2] == 80
-            assert summary[-1][2] == 100
+            assert sum(row[2] or 0 for row in summary[1:]) == 80
+            assert summary[0][4] == 'חיובי בנק מחוץ לסיכום'
+            assert summary[-1][4] == 100 and summary[-1][2] is None
         finally:
             _remove_session(sid)
 
@@ -210,5 +212,79 @@ def test_overlapping_source_row_numbers_do_not_target_multiple_ledger_rows():
             note = c.post('/api/transactions/note', json={'session_id': sid, 'transaction_id': 0, 'notes': 'Fixture note'})
             assert note.status_code == 200
             assert sum(t['הערות'] == 'Fixture note' for t in c.get('/api/transactions', params=params).json()['transactions']) == 1
+        finally:
+            _remove_session(sid)
+
+
+def test_compare_unlinked_cycles_by_date_without_reassigning_joint_debits_or_spending():
+    from app.core.constants import FINANCING_CATEGORY
+    rows = [
+        row('2026-04-05', 'Shop', -99.76, bill='2026-05-02', owner='B', provider='isracard'),
+        row('2026-04-06', 'Shop refund', 10.04, bill='2026-05-02', owner='B', provider='isracard'),
+        dict(row('2026-04-07', 'Neutral', -20, bill='2026-05-02', owner='B', provider='isracard'),
+             קטגוריה=FINANCING_CATEGORY),
+        row('2026-05-02', 'ישראכרט חיוב', -100, bank=True, provider='bank', owner='A'),
+        row('2026-05-07', 'Merchant', -30.95, bill='2026-05-10', owner='A', provider='isracard'),
+        row('2026-05-10', 'ישראכרט חיוב', -25.20, bank=True, provider='bank', owner='A'),
+        row('2026-05-11', 'כאל חיוב', -7, bank=True, provider='bank', owner='A'),
+    ]
+    with TestClient(app) as client:
+        base = client.post('/api/restore-session', json={'transactions': rows}).json()['session_id']
+        try:
+            params = {'sessionId': base, 'month': '05/2026', 'date_type': 'billing'}
+            path = '/api/charts/v2/month-overview'
+            overview = client.get(path, params=params).json()
+            assert overview['settlement_comparisons'] == [
+                {'day': '2026-05-02', 'issuer': 'ישראכרט', 'detail_owner': 'B',
+                 'bank_cents': 10000, 'detail_cents': 10972, 'included_cents': 8972},
+                {'day': '2026-05-10', 'issuer': 'ישראכרט', 'detail_owner': 'A',
+                 'bank_cents': 2520, 'detail_cents': 3095, 'included_cents': 3095},
+            ]
+            assert overview['spending_partial']
+            assert overview['settlements']['unresolved_cents'] == 12520
+            assert overview['settlements']['bank_only_cents'] == 700
+            assert overview['total_expenses'] == 127.67
+            assert client.get('/api/transactions', params=params).json()['total_expenses'] == 127.67
+            for filters in [{'owner': 'A'}, {'owner': 'B'}, {'category': 'שונות'}]:
+                scoped = client.post('/api/session/scope', json={'session_id': base, **filters}).json()['session_id']
+                assert not client.get(path, params=dict(params, sessionId=scoped)).json().get('settlement_comparisons')
+            assert not client.get(path, params=dict(params, date_type='transaction')).json()['settlement_comparisons']
+        finally:
+            _remove_session(base)
+
+
+def test_day_comparison_cannot_confirm_an_import_or_mix_incompatible_cycles():
+    with TestClient(app) as client:
+        for changes in [{}, {'תאריך_חיוב': '2026-05-05'}, {'_card_pending': True},
+                        {'_billed_currency': 'USD'}, {'_provider': ''}]:
+            card = row('2026-04-28', 'Shop', -21, bill='2026-05-04', provider='isracard')
+            debit = row('2026-05-04', 'ישראכרט חיוב', -21, bank=True, provider='bank')
+            sid = client.post('/api/restore-session', json={'transactions': [{**card, **changes}, debit]}).json()['session_id']
+            try:
+                params = {'sessionId': sid, 'month': '05/2026', 'date_type': 'billing'}
+                data = client.get('/api/charts/v2/month-overview', params=params).json()
+                if changes:
+                    assert not data.get('settlement_comparisons')
+                else:
+                    assert data['settlement_comparisons'][0]['bank_cents'] == 2100
+                    assert data['settlement_comparisons'][0]['detail_cents'] == 2100
+                    assert data['spending_partial']
+                    assert data['settlements']['matched_import_cents'] == 0
+            finally:
+                _remove_session(sid)
+
+
+def test_card_issuer_alias_does_not_double_count_a_bank_debit():
+    rows = [row('2026-05-02', 'Shop', -102.22, bill='2026-05-10', provider='visaCal'),
+            row('2026-05-10', 'כאל חיוב', -100, bank=True, provider='bank')]
+    with TestClient(app) as c:
+        sid = c.post('/api/restore-session', json={'transactions': rows}).json()['session_id']
+        try:
+            p = dict(sessionId=sid, month='05/2026', date_type='billing')
+            data = c.get('/api/charts/v2/month-overview', params=p).json()
+            assert data['total_expenses'] == 102.22
+            assert data['settlements']['unresolved_cents'] == 10000
+            assert data['settlement_comparisons'][0]['detail_cents'] == 10222
+            assert c.get('/api/card-statements', params=p).json()['cycles'][0]['issuer'] == 'כאל'
         finally:
             _remove_session(sid)

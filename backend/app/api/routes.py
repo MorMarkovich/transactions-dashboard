@@ -37,7 +37,7 @@ from ..services.data_processor import (
     drop_neutral_financing, match_refunds,
 )
 from ..services.source_identity import restore_deduplication_key
-from ..services.statement_view import spending_breakdown, statement_view
+from ..services.statement_view import settlement_comparisons, spending_breakdown, statement_view
 from ..services.settlement_reconciliation import classify_settlements, imported_bank_outflows, reconciliation_totals
 from ..services.transaction_amounts import (
     SALARY_CATEGORY, detect_refunds, income_mask, refund_mask, salary_income_mask, spending_mask, spending_rows,
@@ -669,6 +669,13 @@ def restore_session(body: RestoreSessionRequest):
             df['_billing_date_imputed'] = df['תאריך_חיוב'].isna()
             df['תאריך_חיוב'] = df['תאריך_חיוב'].fillna(df['תאריך'])
             df['חודש_חיוב'] = df['תאריך_חיוב'].dt.strftime('%m/%Y')
+            # Legacy payroll rows may keep the explicit attribution but lack
+            # a billing date. Never move the actual bank posting date.
+            if '_income_shifted' in df and 'חודש' in df:
+                month = df['חודש'].astype('string')
+                shifted = (df['_billing_date_imputed'] & df['_income_shifted'].eq(True)
+                           & salary_income_mask(df) & month.str.fullmatch(r'(0[1-9]|1[0-2])/\d{4}', na=False))
+                df.loc[shifted, 'חודש_חיוב'] = month[shifted]
 
         # Ensure notes column exists
         if 'הערות' not in df.columns:
@@ -1113,13 +1120,24 @@ def rename_category(body: RenameCategoryRequest):
     }
 
 
-LedgerKind = Literal["all", "spending", "refunds", "settlements"]
+LedgerKind = Literal["all", "spending", "refunds", "settlements", "activity"]
+LedgerSort = Literal["תאריך", "תאריך_חיוב", "תיאור", "סכום", "סכום_מוחלט", "קטגוריה"]
+
+
+def _sorted_ledger(df, field, order):
+    key = field or 'תאריך'
+    if key not in df:
+        raise HTTPException(status_code=422, detail="Sort field unavailable")
+    return df.sort_values(by=key, ascending=order == "asc", kind="stable")
+
 
 
 def _ledger_kind(df: pd.DataFrame, kind: LedgerKind) -> pd.DataFrame:
     """Apply the same inclusion policy before list pagination and Excel export."""
     if df.empty or kind == "all":
         return df
+    if kind == "activity":
+        return df.loc[df['_settlement_status'].eq('')] if '_settlement_status' in df else df
     if kind == "settlements":
         if '_settlement_status' not in df:
             return df.iloc[0:0]
@@ -1140,8 +1158,8 @@ def get_transactions(
     search: Optional[str] = None,
     min_amount: Optional[float] = None,
     max_amount: Optional[float] = None,
-    sort_by: Optional[str] = None,
-    sort_order: Optional[str] = "desc",
+    sort_by: Optional[LedgerSort] = None,
+    sort_order: Literal["asc", "desc"] = "desc",
     page: int = 1,
     page_size: int = 100,
     month: Optional[str] = None,
@@ -1183,13 +1201,9 @@ def get_transactions(
         if max_amount is not None:
             df = df[df['סכום_מוחלט'] <= max_amount]
     
-    # Sort
-    if sort_by:
-        ascending = sort_order == "asc"
-        df = df.sort_values(by=sort_by, ascending=ascending)
-    else:
-        df = df.sort_values(by='תאריך', ascending=False)
-    
+    df = _sorted_ledger(df, sort_by, sort_order)
+    settlement_totals = reconciliation_totals(df) if ledger_kind == "settlements" else None
+
     # Aggregate stats (computed on the full filtered dataset, before pagination)
     # Monetary aggregates exclude neutral financing shell rows (loan drawdown +
     # its repayments) so they don't double-count the original purchases; the
@@ -1267,6 +1281,7 @@ def get_transactions(
         "total": total,
         "spending_partial": month in partial_months if month else bool(partial_months),
         "total_amount": total_amount,
+        **({"settlements": settlement_totals} if settlement_totals is not None else {}),
         "avg_transaction": avg_transaction,
         "expense_count": expense_count,
         "income_count": income_count,
@@ -2107,6 +2122,8 @@ def export_transactions(
     date_type: Literal["transaction", "billing"] = "transaction",
     hide_salary: bool = False,
     ledger_kind: LedgerKind = "all",
+    sort_by: Optional[LedgerSort] = None,
+    sort_order: Literal["asc", "desc"] = "desc",
 ):
     """Export transactions to Excel"""
     if sessionId not in sessions:
@@ -2144,7 +2161,7 @@ def export_transactions(
         if max_amount is not None:
             df = df[df['סכום_מוחלט'] <= max_amount]
 
-    excel_buffer = export_to_excel(df.sort_values(by='תאריך', ascending=False),
+    excel_buffer = export_to_excel(_sorted_ledger(df, sort_by, sort_order),
                                    spending_partial=month in partial_months if month else bool(partial_months))
     
     return StreamingResponse(
@@ -3077,6 +3094,10 @@ def get_month_overview(
         "total_income": total_income,
         "transaction_count": int(len(expenses)),
         "breakdown": spending_breakdown(scoped),
+        "settlement_comparisons": (
+            settlement_comparisons(scoped, expenses)
+            if date_type == 'billing' and '::' not in sessionId else []
+        ),
         **({"settlements": reconciliation} if reconciliation else {}),
         **({"spending_partial": True} if spending_partial else {}),
         **({"imported_bank_outflow": cash_outflow} if cash_outflow else {}),
@@ -3096,6 +3117,9 @@ def get_industry_monthly(
         raise HTTPException(status_code=404, detail="Session not found")
 
     df = sessions[sessionId]
+    partial = _partial_spending_months(df, date_type)
+    if partial:
+        df = df.loc[~_month_series(df, date_type).isin(partial)]
     df = drop_neutral_financing(df)
     expenses = spending_rows(df)
 
@@ -3157,6 +3181,9 @@ def get_subcategory_monthly(
     if sessionId not in sessions:
         raise HTTPException(status_code=404, detail="Session not found")
     df = sessions[sessionId]
+    partial = _partial_spending_months(df, date_type)
+    if partial:
+        df = df.loc[~_month_series(df, date_type).isin(partial)]
     df = drop_neutral_financing(df)
     if 'קטגוריה_משנה' not in df.columns:
         return {"months": [], "series": []}
@@ -3203,8 +3230,10 @@ def get_category_monthly_comparison(
     expenses = spending_rows(df)
     empty = {"months": [], "categories": [], "month_totals": {}, "grand_total": 0}
     if partial_months:
-        # Do not compute percentages or cross-period deltas on incomplete inputs.
-        return {**empty, "partial_months": partial_months}
+        # Exclude the affected months from every denominator. A single
+        # unresolved statement should not hide all other periods.
+        empty["partial_months"] = partial_months
+        expenses = expenses.loc[~_month_series(expenses, date_type).isin(partial_months)].copy()
     if expenses.empty:
         return empty
 
@@ -3232,7 +3261,13 @@ def get_category_monthly_comparison(
         cat_total = round(_sanitize(float(cat_total_val)), 2)
         months_map = {}
         prev_amount = None
+        previous_key = None
         for m in months:
+            year, number = _month_key(m)
+            current_key = year * 12 + number
+            if previous_key != current_key - 1:
+                prev_amount = None
+            previous_key = current_key
             amount = float(cat_month.get((cat_name, m), 0.0))
             mt = float(month_totals_series.get(m, 0.0))
             pct = round(amount / mt * 100, 1) if mt > 0 else 0.0
@@ -3267,6 +3302,7 @@ def get_category_monthly_comparison(
         "categories": categories,
         "month_totals": month_totals,
         "grand_total": grand_total,
+        **({"partial_months": partial_months} if partial_months else {}),
     }
 
 

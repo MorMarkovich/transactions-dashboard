@@ -421,3 +421,23 @@
 @media(max-width:720px) {
   .folio .workspace-metrics[aria-label="סיכום בתי עסק"] .workspace-metric:last-child {grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:10px;min-height:0}
 }
+
+.folio .settlement-note {
+  background:var(--accent-muted);color:var(--text-primary);padding:15px 18px;border-radius:16px;
+  font-size:14px;line-height:1.5;overflow-wrap:anywhere;min-width:0
+}
+.folio .settlement-note [role="status"]>strong,.folio .settlement-note>strong {font-size:17px;color:var(--accent)}
+.folio .settlement-note p {margin:4px 0}
+.folio .settlement-note small {display:block;font-size:13px;color:var(--text-secondary);margin-top:4px}
+.folio .settlement-note summary {color:var(--accent);font-weight:700;cursor:pointer;padding:9px 0}
+.folio .settlement-note ul {list-style:none;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(234px,100%),1fr));gap:9px;padding:0;margin:0 0 10px}
+.folio .settlement-note li {border-radius:12px;padding:12px 14px;background:var(--bg-card);min-width:0}
+.folio .settlement-note li header {display:flex;flex-direction:column;border-block-end:1px solid var(--border);padding-bottom:6px;margin-bottom:7px}
+.folio .settlement-note li header span {font-size:13px;color:var(--text-secondary)}
+.folio .settlement-note li>div {display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:4px;margin-top:4px}
+.folio .settlement-note li bdi {font-weight:600}
+@media(max-width:600px) {
+  .folio .settlement-note {padding:12px 13px}
+  .folio .settlement-note [role="status"]>strong {font-size:16px}
+  .folio .settlement-note summary {min-height:44px;padding-block:11px}
+}

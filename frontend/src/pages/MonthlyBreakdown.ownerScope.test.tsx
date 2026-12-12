@@ -117,3 +117,16 @@ it('explains why comparison is unavailable for partial spending periods', async 
   expect(await screen.findByText('השוואת ההוצאות אינה זמינה')).toBeVisible()
   expect(screen.getByText(/סיכום ההוצאות חלקי בחודשים 10\/2026/)).toBeVisible()
 })
+
+it('keeps the owner switch reachable even when a person has no expenses', async () => {
+  const user = userEvent.setup()
+  renderPage()
+  const owner = await screen.findByRole('button', {name: 'Shelly'})
+  mocked.getCategoryMonthlyComparison.mockResolvedValueOnce({
+    months: [], categories: [], month_totals: {}, grand_total: 0,
+  })
+  await user.click(owner)
+  await waitFor(() => expect(screen.getByText('אין הוצאות לפילוח')).toBeVisible())
+  await user.click(screen.getByRole('button', {name: 'הכל'}))
+  await waitFor(() => expect(screen.getByText('עוגת קטגוריות לפי חודש')).toBeVisible())
+})

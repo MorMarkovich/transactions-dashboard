@@ -70,7 +70,10 @@ async function openOverview(page: Page, withPace = false, withBankOutflow = fals
           categories: !selected ? [] : month === '10/2025' ? expenses : [{ name: 'אוכל', expenses: selected.amount, income: 0 }],
           ...(withBankOutflow && month === '10/2025' ? { imported_bank_outflow: {
             currency: 'ILS', posted_debits_cents: 1565001, issuer_debits_cents: 1200000, other_debits_cents: 365001,
-          }, settlements: { currency: 'ILS', matched_import_cents: 0, unresolved_cents: 15050, bank_only_cents: 0 } } : {}),
+          }, settlement_comparisons: [{
+            issuer: 'MAX', detail_owner: 'דוגמה', day: '2025-10-21', bank_cents: 15050,
+            detail_cents: 15431, included_cents: 14900,
+          }], settlements: { currency: 'ILS', matched_import_cents: 0, unresolved_cents: 15050, bank_only_cents: 0 } } : {}),
           ...(withPace ? { cumulative_expenses: cumulative } : {}),
         } })
       }
@@ -115,6 +118,8 @@ test('dashboard months, category details and Excel stay on the selected reportin
   expect(detailParams.get('month')).toBe('10/2025')
   await expect(page.getByRole('dialog').getByText('קנייה במכולת', { exact:true })).toBeVisible()
   await page.keyboard.press('Escape')
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+  await expect(page.locator('html')).not.toHaveCSS('overflow-y', 'hidden')
 
   const activity = page.getByRole('group', { name: 'בחירת חודש בתרשים' })
   await activity.getByRole('button', { name: /ספטמבר 2025/ }).click()
@@ -291,6 +296,11 @@ test('bank-posted outflow stays separate from spending and shows its breakdown',
   const overview = page.getByRole('region', { name: 'תמונת מצב חודשית' })
   await expect(overview.locator('.finance-main-amount')).toContainText('13,725.00')
   await expect(overview.getByRole('status')).toContainText('150.50')
+  await expect(overview.getByRole('status')).toContainText('3.81')
+  await overview.getByText('פירוט לפי מועד חיוב').click()
+  await expect(overview.getByText('21.10.2025')).toBeVisible()
+  await expect(overview.locator('.settlement-note li')).toContainText('149.00')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await expect(overview.getByText('לא זמין: סיכום הוצאות חלקי')).toBeVisible()
   await expect(overview.getByText('הוצאות ביחס להכנסות')).toHaveCount(0)
   await expect(overview.getByText(/ההשוואה לא מוצגת/)).toBeVisible()
@@ -383,4 +393,29 @@ test('card statements keep people, matching digits and month comparisons separat
   await expect(page.locator('.statement-note')).toBeVisible()
   await page.setViewportSize({ width: 320, height: 700 })
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
+})
+
+
+test('keyboard and close controls dismiss only the active drawer and release the page', async ({ page }) => {
+  await openOverview(page)
+  const category = page.getByRole('region', { name: 'לאן הלך הכסף?' })
+  const food = category.getByRole('button', { name: /אוכל/ })
+  const panel = page.getByRole('dialog', { name: /עסקאות בקטגוריה אוכל/ })
+  await food.click()
+  await expect(panel.getByRole('button', { name: 'סגור', exact: true })).toBeFocused()
+  await panel.getByText('קנייה במכולת', { exact: true }).click()
+  const detail = page.getByRole('dialog', { name: 'פרטי עסקה' })
+  await expect(detail).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(detail).toHaveCount(0)
+  await expect(panel).toBeVisible()
+  await panel.getByRole('button', { name: 'סגור', exact: true }).click()
+  await expect(panel).toHaveCount(0)
+  await food.click()
+  await expect(panel).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(panel).toHaveCount(0)
+  await expect(page.locator('.mobile-bottom-nav[inert], .orbit-topbar[inert]')).toHaveCount(0)
+  await page.getByRole('group', { name: 'בחירת חודש בתרשים' }).getByRole('button', { name: /ספטמבר 2025/ }).click()
+  await expect(page.locator('.finance-main-amount')).toContainText('11,780')
 })

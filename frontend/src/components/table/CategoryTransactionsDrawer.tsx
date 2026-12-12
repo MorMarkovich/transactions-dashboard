@@ -1,11 +1,11 @@
 import { isGenericBitTransaction } from '../../utils/bitTransactions'
-import { useEffect, useCallback, useRef, useState, useMemo } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
+import { useEffect, useCallback, useState, useMemo } from 'react'
+import { motion } from 'framer-motion'
 import { X, ArrowUpDown, Calendar, Check, Edit2, Tag, Lock, StickyNote, CheckSquare, Search } from 'lucide-react'
 import { formatCurrency, formatDate } from '../../utils/formatting'
 import { get_icon, ASSIGNABLE_CATEGORIES, get_subcategory_icon } from '../../utils/constants'
 import type { Transaction } from '../../services/types'
-import { pushOverlay, removeOverlay, isTopOverlay, lockBodyScroll, unlockBodyScroll } from '../../lib/overlayStack'
+import { useTransactionDrawer } from './useTransactionDrawer'
 
 interface CategoryTransactionsDrawerProps {
   isOpen: boolean
@@ -103,73 +103,7 @@ export default function CategoryTransactionsDrawer({
   const [classificationQuery, setClassificationQuery] = useState('')
   const [customCatReservedError, setCustomCatReservedError] = useState(false)
 
-  const overlayIdRef = useRef<string | null>(null)
-  const handleKeyDown = useCallback(
-    (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && overlayIdRef.current && isTopOverlay(overlayIdRef.current)) onClose()
-    },
-    [onClose],
-  )
-
-  useEffect(() => {
-    if (!isOpen) return
-    const id = pushOverlay()
-    overlayIdRef.current = id
-    document.addEventListener('keydown', handleKeyDown)
-    return () => {
-      document.removeEventListener('keydown', handleKeyDown)
-      removeOverlay(id)
-      overlayIdRef.current = null
-    }
-  }, [isOpen, handleKeyDown])
-
-  // Keyboard modal: move focus in, keep Tab inside, restore focus on close.
-  useEffect(() => {
-    if (!isOpen) return
-    const opener = document.activeElement as HTMLElement | null
-    const outside = Array.from(document.querySelectorAll<HTMLElement>('.orbit-topbar, .mobile-bottom-nav'))
-    const previous = outside.map((el) => el.inert)
-    outside.forEach((el) => { el.inert = true })
-    const getDrawer = () => document.querySelector<HTMLElement>('.category-transactions-drawer')
-    const focusable = () => {
-      const d = getDrawer()
-      if (!d) return [] as HTMLElement[]
-      return Array.from(d.querySelectorAll<HTMLElement>('a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])')).filter((el) => el.getClientRects().length > 0)
-    }
-    const t = window.setTimeout(() => {
-      const d = getDrawer()
-      const target = d?.querySelector<HTMLElement>('button[aria-label="סגור"]') ?? focusable()[0] ?? d
-      target?.focus()
-    }, 60)
-    const trap = (event: KeyboardEvent) => {
-      if (event.key !== 'Tab') return
-      if (overlayIdRef.current && !isTopOverlay(overlayIdRef.current)) return
-      const d = getDrawer()
-      const items = focusable()
-      if (!d || items.length === 0) { event.preventDefault(); d?.focus(); return }
-      const first = items[0]
-      const last = items[items.length - 1]
-      const active = document.activeElement
-      if (event.shiftKey && (active === first || !d.contains(active))) { event.preventDefault(); last.focus() }
-      else if (!event.shiftKey && (active === last || !d.contains(active))) { event.preventDefault(); first.focus() }
-    }
-    document.addEventListener('keydown', trap)
-    return () => {
-      window.clearTimeout(t)
-      document.removeEventListener('keydown', trap)
-      outside.forEach((el, i) => { el.inert = previous[i] })
-      if (opener?.isConnected) opener.focus()
-    }
-  }, [isOpen])
-
-  // Lock page scroll behind the drawer so touch scrolling never moves the page.
-  // Ref-counted via the overlay stack: an overlay closing above this drawer
-  // must not release the lock.
-  useEffect(() => {
-    if (!isOpen) return
-    lockBodyScroll()
-    return () => unlockBodyScroll()
-  }, [isOpen])
+  const drawer = useTransactionDrawer(isOpen, onClose)
 
   // Reset edit state when drawer closes or category changes.
   useEffect(() => {
@@ -336,14 +270,13 @@ export default function CategoryTransactionsDrawer({
   )
 
   return (
-    <AnimatePresence>
+    <>
       {isOpen && (
         <>
           {/* Backdrop */}
           <motion.div
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
             transition={{ duration: 0.2 }}
             onClick={onClose}
             style={{
@@ -359,13 +292,13 @@ export default function CategoryTransactionsDrawer({
           {/* Drawer */}
           <motion.div
             className="category-transactions-drawer"
+            ref={drawer}
             role="dialog"
             aria-modal="true"
             aria-label={`עסקאות בקטגוריה ${category}`}
             tabIndex={-1}
             initial={{ x: '-100%' }}
             animate={{ x: 0 }}
-            exit={{ x: '-100%' }}
             transition={{ type: 'spring', damping: 30, stiffness: 300 }}
             style={{
               position: 'fixed',
@@ -1145,6 +1078,6 @@ export default function CategoryTransactionsDrawer({
           </motion.div>
         </>
       )}
-    </AnimatePresence>
+    </>
   )
 }

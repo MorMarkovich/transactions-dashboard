@@ -672,7 +672,7 @@ export const transactionsApi = {
    */
   exportTransactions: async (
     sessionId: string,
-    filters?: Omit<TransactionFilters, 'page' | 'page_size' | 'sort_by' | 'sort_order'>,
+    filters?: Omit<TransactionFilters, 'page' | 'page_size'>,
     signal?: AbortSignal
   ): Promise<Blob> => {
     const params = new URLSearchParams();
@@ -680,6 +680,8 @@ export const transactionsApi = {
 
     if (filters) {
       if (filters.hide_salary) params.append('hide_salary', 'true');
+      if (filters.sort_by) params.append('sort_by', filters.sort_by);
+      if (filters.sort_order) params.append('sort_order', filters.sort_order);
       if (filters.ledger_kind) params.append('ledger_kind',filters.ledger_kind);
       if (filters.start_date) params.append('start_date', filters.start_date);
       if (filters.month) params.append('month', filters.month);

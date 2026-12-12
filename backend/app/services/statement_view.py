@@ -5,11 +5,11 @@ from collections import defaultdict
 import pandas as pd
 
 from .data_processor import drop_neutral_financing
-from .settlement_reconciliation import _cents, _text
+from .settlement_reconciliation import _cents, _day, _issuer_code, _issuer_of_debit, _text
 from .transaction_amounts import salary_income_mask, spending_rows
 
 ISSUERS = {'isracard': 'ישראכרט', 'max': 'MAX', 'amex': 'אמריקן אקספרס',
-           'cal': 'כאל', 'visaCal': 'כאל', 'diners': 'דיינרס'}
+           'cal': 'כאל', 'diners': 'דיינרס'}
 
 
 def _total(series):
@@ -55,7 +55,7 @@ def statement_view(df):
     suffixes = defaultdict(set)
     skipped = pending = 0
     for index, row in df.iterrows():
-        provider = _text(row.get('_provider'))
+        provider = _issuer_code(row.get('_provider'))
         bank = row.get('_is_bank_row')
         if pd.notna(bank) and bank == True:
             continue
@@ -105,3 +105,71 @@ def statement_view(df):
         cycle['rows'].sort(key=lambda item: item['day'], reverse=True)
     return {'skipped': skipped, 'pending': pending,
             'cycles': sorted(cycles.values(), key=lambda entry: entry['billing_date'], reverse=True)}
+
+
+def settlement_comparisons(scoped, expenses):
+    """Compare imported totals by issuer and exact day, without pairing rows.
+
+    An account holder can pay several people's cards. Distinct owners on the
+    two sides are expected. Only report arithmetic on complete, unfiltered
+    billing groups. Never change inclusion or infer a statement link here.
+    """
+    if '_settlement_status' not in scoped or not scoped['_settlement_status'].eq('unresolved').any():
+        return []
+    if not scoped.index.is_unique or '_is_bank_row' not in scoped:
+        return []
+
+    debits = defaultdict(int)
+    for _, row in scoped.loc[scoped['_settlement_status'].eq('unresolved')].iterrows():
+        issuer = _issuer_of_debit(row['תיאור'])
+        day = _day(row['תאריך'])
+        amount = _cents(row['סכום'])
+        if (not issuer or not day or amount is None or amount >= 0
+                or _text(row.get('_reconciliation_bank_source')).lower() != 'true'
+                or day != _day(row.get('תאריך_חיוב'))):
+            return []
+        debits[(issuer, day)] -= amount
+
+    issuers = {key[0] for key in debits}
+    totals = defaultdict(int)
+    included = defaultdict(int)
+    owners = defaultdict(set)
+    for index, row in scoped.iterrows():
+        if _text(row['_is_bank_row']).lower() == 'true':
+            # Do not compare a mixture of linked and unlinked debits.
+            if (row['_settlement_status'] == 'matched_import'
+                    and _issuer_of_debit(row['תיאור']) in issuers):
+                return []
+            continue
+        provider = _issuer_code(row.get('_provider'))
+        if not provider or _text(row['_is_bank_row']).lower() != 'false':
+            return []
+        if provider not in issuers:
+            continue
+        amount = _cents(row['סכום'])
+        day = _day(row.get('תאריך_חיוב'))
+        if (amount is None or not day or _text(row.get('_billing_date_imputed')).lower() == 'true'
+                or _text(row.get('_card_pending')).lower() in ('true', '1')
+                or _text(row.get('_billed_currency')).upper() not in ('', 'ILS')):
+            return []
+        key = provider, day
+        totals[key] -= amount
+        if index in expenses.index:
+            included[key] -= amount
+        owner = _text(row.get('_owner'))
+        owners[key].add('משותף' if owner == 'joint' else owner)
+
+    # A missing or additional cycle can be a weekend offset, another card,
+    # or a separate credit. Do not allocate that difference to another day.
+    if totals.keys() != debits.keys():
+        return []
+    result = []
+    for key in sorted(debits, key=lambda item: (item[1], item[0])):
+        issuer, day = key
+        result.append({
+            'issuer': ISSUERS[issuer], 'day': day.isoformat(),
+            'detail_owner': next(iter(owners[key])) if len(owners[key]) == 1 else '',
+            'bank_cents': debits[key], 'detail_cents': totals[key],
+            'included_cents': included[key],
+        })
+    return result
