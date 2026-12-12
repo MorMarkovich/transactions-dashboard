@@ -1,7 +1,7 @@
 import { type MouseEventHandler, useState, useRef, useEffect } from 'react'
 import { NavLink, useSearchParams } from 'react-router-dom'
 import {
-  LayoutDashboard,
+  LayoutDashboard, CreditCard,
   Receipt,
   CalendarRange,
   TrendingUp,
@@ -53,6 +53,7 @@ const NAV_SECTIONS = [
     items: [
       { to: '/', label: 'סקירה', icon: LayoutDashboard },
       { to: '/transactions', label: 'עסקאות', icon: Receipt },
+      { to: '/cards', label: 'כרטיסי אשראי', icon: CreditCard },
     ],
   },
   {

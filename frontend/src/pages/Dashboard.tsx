@@ -40,6 +40,7 @@ import RefreshFromBanks from '../components/common/RefreshFromBanks'
 import OnboardingWizard from '../components/common/OnboardingWizard'
 import { buildSampleTransactions } from '../lib/sampleData'
 import { isSampleActive, markSampleSession, clearSampleSession } from '../lib/sampleMode'
+import OwnerSwitch from '../components/common/OwnerSwitch'
 import PageHeader from '../components/common/PageHeader'
 import Card from '../components/ui/Card'
 import Skeleton from '../components/ui/Skeleton'
@@ -923,6 +924,8 @@ export default function Dashboard() {
         </div>
       } />
 
+      <div className="overview-tools">
+      <OwnerSwitch owners={owners} />
       <details className="finance-filter">
         <summary>
           <SlidersHorizontal size={17} aria-hidden="true" />
@@ -931,13 +934,6 @@ export default function Dashboard() {
           <ChevronDown size={16} aria-hidden="true" />
         </summary>
         <div className="finance-filter-fields">
-          {owners.filter(owner => owner !== 'משותף').length > 1 && <div>
-            <span>בעלים</span>
-            <Select ariaLabel="בעלים" value={selectedOwner || ''} onChange={value => setSelectedOwner(value || null)} options={[
-              { value: '', label: 'כל הבעלים' },
-              ...owners.filter(owner => owner !== 'משותף').map(owner => ({ value: owner, label: owner === 'joint' ? 'משותף' : owner })),
-            ]} />
-          </div>}
           <div>
             <span>קטגוריה</span>
             <Select ariaLabel="קטגוריה" options={[{ value: '', label: 'כל הקטגוריות' }, ...availableCategoryNames.map(item => ({ value: item, label: `${get_icon(item)} ${item}` }))]} value={category} onChange={setCategory} />
@@ -961,12 +957,14 @@ export default function Dashboard() {
           clearFilters()
         }}>איפוס מסננים</button>}
       </details>
+      </div>
 
       <MonthlyPulse userId={user?.id || 'guest'} sessionId={sessionId} month={selectedMonth}
         overview={activeOverview} loading={monthOverviewLoading} dateType={dateType} owner={selectedOwner}
         category={category} subcategories={subcategories} refreshKey={refreshKey} calendarDay={calendarDay}
         onApplyView={view => { setCategory(view.category); setSubcategories(view.subcategories); setSelectedOwner(view.owner); setDateType(view.dateType) }}
         onCategory={handleCategoryCardClick}
+        onCards={() => navigate(`/cards?session_id=${encodeURIComponent(sessionId)}`)}
         onTransactions={() => {
           if (selectedMonth) navigate({ pathname: '/transactions', search: createSearchParams({ session_id: sessionId, month: selectedMonth, date_type: dateType }).toString() })
         }} />

@@ -3,7 +3,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { motion, AnimatePresence } from 'framer-motion'
 import {
   Search,
-  LayoutDashboard,
+  LayoutDashboard, CreditCard,
   Receipt,
   CalendarRange,
   TrendingUp,
@@ -53,6 +53,7 @@ export default function CommandPalette({ isOpen, onClose, fallbackFocusRef }: Co
     () => [
       { id: 'dashboard', label: 'סקירה', icon: <LayoutDashboard size={18} />, action: () => navigate(`/${sessionQuery}`), keywords: ['dashboard', 'סקירה', 'דשבורד', 'ראשי', 'בית'], group: 'ניווט' },
       { id: 'transactions', label: 'עסקאות', icon: <Receipt size={18} />, action: () => navigate(`/transactions${sessionQuery}`), keywords: ['transactions', 'עסקאות', 'רשימה'], group: 'ניווט' },
+      { id: 'cards', label: 'כרטיסי אשראי', icon: <CreditCard size={18} />, action: () => navigate(`/cards${sessionQuery}`), keywords: ['cards', 'אשראי', 'חיוב'], group: 'ניווט' },
       { id: 'monthly', label: 'השוואת חודשים', icon: <CalendarRange size={18} />, action: () => navigate(`/monthly${sessionQuery}`), keywords: ['monthly', 'פילוח', 'חודשי', 'חודשים', 'השוואה'], group: 'ניווט' },
       { id: 'trends', label: 'מגמות', icon: <TrendingUp size={18} />, action: () => navigate(`/trends${sessionQuery}`), keywords: ['trends', 'מגמות', 'גרפים'], group: 'ניווט' },
       { id: 'merchants', label: 'בתי עסק', icon: <Store size={18} />, action: () => navigate(`/merchants${sessionQuery}`), keywords: ['merchants', 'בתי עסק', 'חנויות'], group: 'ניווט' },

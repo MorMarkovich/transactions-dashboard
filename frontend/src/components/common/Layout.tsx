@@ -8,7 +8,7 @@ import useMediaQuery from '../../hooks/useMediaQuery'
 import Sidebar from './Sidebar'
 import { getSampleSessionId, clearSampleSession } from '../../lib/sampleMode'
 import CommandPalette from './CommandPalette'
-import { LayoutDashboard, Receipt, CalendarRange, Menu, X, Search, History } from 'lucide-react'
+import { LayoutDashboard, CreditCard, Receipt, CalendarRange, Menu, X, Search, History } from 'lucide-react'
 import Skeleton from '../ui/Skeleton'
 import { useAuth } from '../../lib/AuthContext'
 import { scoped, LAST_SESSION_BASE, SNAPSHOT_SEEN_BASE } from '../../lib/userStorage'
@@ -17,6 +17,7 @@ import { supabaseApi } from '../../services/supabaseApi'
 import { transactionsApi } from '../../services/api'
 import './Layout.css'
 import '../../styles/workspace.css'
+import '../../styles/statement.css'
 
 // ─── Constants ────────────────────────────────────────────────────────
 const AUTO_AI_ENABLED = import.meta.env.VITE_AUTO_AI !== 'false'
@@ -574,7 +575,7 @@ export default function Layout({ children }: LayoutProps) {
               <button type="button" className="ui-btn" onClick={clearFilters}>נקה סינון</button>
             </div>
           )}
-          {!sessionValidating && activeOwner && (
+          {!sessionValidating && activeOwner && !['/', '/cards', '/transactions'].includes(location.pathname) && (
             <div className="active-filter-banner" role="status">
               <span>תצוגה לפי <strong>{activeOwner}</strong></span>
               <button type="button" className="ui-btn" onClick={() => setOwner(null)}>נקה סינון לפי אדם</button>
@@ -610,7 +611,7 @@ export default function Layout({ children }: LayoutProps) {
         fallbackFocusRef={mainRef}
       />
       <nav className="mobile-bottom-nav" aria-label="ניווט מהיר">
-        {[{to:'/',text:'סקירה',Icon:LayoutDashboard},{to:'/transactions',text:'עסקאות',Icon:Receipt},{to:'/monthly',text:'השוואת חודשים',Icon:CalendarRange}].map(({to,text,Icon}) => <NavLink key={to} to={`${to}${searchParams.get('session_id') ? `?session_id=${searchParams.get('session_id')}` : ''}`} end={to === '/'}><Icon size={20}/><span>{text}</span></NavLink>)}
+        {[{to:'/',text:'סקירה',Icon:LayoutDashboard},{to:'/transactions',text:'עסקאות',Icon:Receipt},{to:'/cards',text:'אשראי',Icon:CreditCard},{to:'/monthly',text:'השוואה',Icon:CalendarRange}].map(({to,text,Icon}) => <NavLink key={to} to={`${to}${searchParams.get('session_id') ? `?session_id=${searchParams.get('session_id')}` : ''}`} end={to === '/'}><Icon size={20}/><span>{text}</span></NavLink>)}
         <button onClick={toggleSidebar} aria-label={sidebarOpen ? 'סגור תפריט' : 'פתח תפריט'} aria-expanded={sidebarOpen} aria-haspopup="dialog">{sidebarOpen ? <X size={20}/> : <Menu size={20}/>}<span>תפריט</span></button>
       </nav>
 

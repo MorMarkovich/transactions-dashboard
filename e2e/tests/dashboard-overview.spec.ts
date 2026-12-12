@@ -230,7 +230,7 @@ test('spending pace compares equal days and keeps future charges separate', asyn
   await expect(pace.getByText(/400\.00.*פחות/)).toBeVisible()
   await expect(page.getByText('כולל חיובים עתידיים')).toBeVisible()
   await expect(page.getByText(/5,425\.00.*שתאריכן בהמשך/)).toBeVisible()
-  await expect(page.locator('.finance-income-share')).toContainText('72.2%')
+  await expect(page.getByLabel('הוצאות ביחס להכנסות')).toContainText('72.2%')
   await expect(pace.locator('.recharts-area-curve')).toBeVisible()
   await expect(pace.locator('.recharts-line-curve')).toBeVisible()
   const guide = pace.locator('.recharts-reference-line-line')
@@ -343,4 +343,42 @@ test('workspace rail keeps data navigation and file upload reachable at short he
   }
   await data.click()
   await expect(page).toHaveURL(/\/data-management\?session_id=overview-demo$/)
+})
+
+test('card statements keep people, matching digits and month comparisons separate', async ({ page }) => {
+  await openOverview(page)
+  const example = {
+    issuer: 'ישראכרט', owner: 'שלי', last_four: '1234', card: 1,
+    billing_date: '2025-10-02', charges_cents: 20020, credits_cents: 1005, spending_cents: 19015,
+    rows: [
+      { day: '2025-09-10', amount_cents: -20020, included: true, merchant: 'חנות לדוגמה', category: 'אוכל' },
+      { day: '2025-09-13', amount_cents: 1005, included: true, merchant: 'זיכוי לדוגמה', category: 'אוכל' },
+    ],
+  }
+  await page.route('**/api/card-statements*', route => route.fulfill({ json: {
+    skipped: 0, pending: 0, cycles: [
+      example,
+      { ...example, card: 2, charges_cents: 24021, spending_cents: 23016, rows: [{ ...example.rows[0], amount_cents: -24021 }, example.rows[1]] },
+      { ...example, owner: 'מור', last_four: null, card: null },
+      { ...example, billing_date: '2025-09-02' },
+    ],
+  } }))
+  await page.getByRole('button', { name: 'פירוט אשראי' }).click()
+  await page.getByRole('button', { name: 'שלי', exact: true }).click()
+  const face = page.locator('.credit-face')
+  await expect(face).toContainText('190.15')
+  await page.getByRole('button', { name: /כרטיס 2/ }).click()
+  await expect(face).toContainText('230.16')
+  const input = page.getByLabel('סכום החיוב בדוח המקורי')
+  await input.fill('230.15')
+  await expect(page.locator('.statement-check')).toContainText('0.01')
+  await page.getByRole('button', { name: 'חודש חיוב קודם' }).click()
+  await expect(input).toHaveValue('')
+  await expect(face).toContainText('02/09/2025')
+  await page.getByRole('button', { name: 'מור', exact: true }).click()
+  await expect(face).toContainText('ללא מזהה כרטיס')
+  await expect(face).not.toContainText('1234')
+  await expect(page.locator('.statement-note')).toBeVisible()
+  await page.setViewportSize({ width: 320, height: 700 })
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
 })

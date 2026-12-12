@@ -8,6 +8,7 @@ import EmptyState from '../components/common/EmptyState'
 import MultiSelect from '../components/ui/MultiSelect'
 import { joinActiveFilters } from '../utils/categoryFilters'
 import Select from '../components/ui/Select'
+import OwnerSwitch from '../components/common/OwnerSwitch'
 import PageHeader from '../components/common/PageHeader'
 import WorkspaceMetrics from '../components/common/WorkspaceMetrics'
 import Skeleton from '../components/ui/Skeleton'
@@ -118,6 +119,8 @@ function TransactionsView() {
   const [categoryBreakdown, setCategoryBreakdown] = useState<{ name: string; total: number; count: number; percent: number }[]>([])
   const [dateFrom, setDateFrom] = useState<string | null>(null)
   const [dateTo, setDateTo] = useState<string | null>(null)
+  const [owners, setOwners] = useState<string[]>([])
+  const [loadError, setLoadError] = useState(false)
   const [categories, setCategories] = useState<string[]>([])
   const [subcategoryMap, setSubcategoryMap] = useState<Record<string, string[]>>({})
 
@@ -194,6 +197,9 @@ function TransactionsView() {
 
     const controller = new AbortController()
 
+    transactionsApi.getOwners?.(sessionId, controller.signal)
+      .then(names => { if (!controller.signal.aborted) setOwners(names) })
+      .catch(() => { if (!controller.signal.aborted) setOwners([]) })
     transactionsApi
       .getCategories(sessionId, controller.signal)
       .then(setCategories)
@@ -248,6 +254,7 @@ function TransactionsView() {
 
     const fetchTransactions = async () => {
       setLoading(true)
+      setLoadError(false)
 
       try {
         const scopedId = await transactionsApi.scopeSession(sessionId, owner, controller.signal, category, subcategories)
@@ -275,6 +282,10 @@ function TransactionsView() {
       } catch (err: unknown) {
         if ((err instanceof DOMException && err.name === 'AbortError') || (err as { name?: string })?.name === 'CanceledError') return
         if (typeof err === 'object' && err !== null && 'name' in err && (err as { name: string }).name === 'CanceledError') return
+        if (controller.signal.aborted) return
+        setTotal(0)
+        setTransactions([])
+        setLoadError(true)
         console.error('Error loading transactions:', err)
       } finally {
         if (!controller.signal.aborted) setLoading(false)
@@ -397,7 +408,7 @@ function TransactionsView() {
     <div className="transactions-page">
       <PageHeader
         title="עסקאות"
-        subtitle="חפשו עסקאות ועדכנו את הסיווג שלהן"
+        actions={<OwnerSwitch owners={owners} />}
         icon={Receipt}
       />
       {month && (
@@ -421,6 +432,8 @@ function TransactionsView() {
         />
         {exportError && <p role="alert" style={{ color: 'var(--danger)' }}>{exportError}</p>}
 
+        <details className="ledger-extra" open={Boolean(category || filters.category || subcategories.length || filters.startDate || filters.endDate)}>
+          <summary>קטגוריות וטווח תאריכים</summary>
         <section className="dashboard-filter-bar" aria-label="סינון קטגוריות">
           <div className="dashboard-filter-heading">
             <div>
@@ -455,17 +468,18 @@ function TransactionsView() {
             </button>
           ))}
         </div>
+      </details>
       </div>
       {!loading && total > 0 && (
         <WorkspaceMetrics label="סיכום עסקאות בסינון" metrics={[
           { label: 'סה"כ עסקאות', value: formatNumber(stats.count), icon: Hash },
           { label: spendingPartial ? 'הוצאות (סיכום חלקי)' : 'הוצאות', value: formatCurrency(stats.totalExpenses), icon: TrendingDown, tone: 'negative', detail: `${formatNumber(stats.expenseCount)} עסקאות` },
-          { label: 'הכנסות', value: formatCurrency(stats.totalIncome), icon: TrendingUp, tone: 'positive', detail: `${formatNumber(stats.incomeCount)} עסקאות` },
+          { label: 'הכנסות ללא שכר', value: formatCurrency(stats.totalIncome), icon: TrendingUp, tone: 'positive', detail: `${formatNumber(stats.incomeCount)} עסקאות` },
         ]} />
       )}
       <h2 className="section-header-v2">רשימת עסקאות</h2>
 
-      {loading ? (
+      {loadError ? <p role="alert">לא ניתן לטעון את העסקאות בסינון הזה. <button type="button" onClick={reloadAfterClassification}>נסו שוב</button></p> : loading ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: 'var(--space-md)' }}>
           {Array.from({ length: 8 }, (_, i) => (
             <Skeleton key={i} variant="rectangular" height={48} />

@@ -56,7 +56,7 @@ const TableRow = memo(function TableRow({
             : <span style={{ color: 'var(--text-muted)', fontSize: '0.75rem' }}>לא זמין</span>}
         </td>
       )}
-      <td>{tx.תיאור}{tx._is_refund && <small className="transaction-refund-label">זיכוי</small>}</td>
+      <td>{tx.תיאור}{tx._is_refund && <small className="transaction-refund-label">זיכוי</small>}<RowContext tx={tx}/></td>
       <td className="col-category">
         <span style={{ marginLeft: '6px' }}>
           {get_icon(tx.קטגוריה)}
@@ -88,6 +88,15 @@ const TableRow = memo(function TableRow({
   )
 })
 
+function RowContext({ tx }: { tx: Transaction }) {
+  const status = tx._settlement_status
+  const note = status === 'matched_import' ? 'חיוב בנק · נספר בפירוט בלבד'
+    : status === 'unresolved' ? 'חיוב בנק · ממתין להתאמה ומחוץ להוצאות'
+      : status === 'bank_only' ? 'חיוב בנק · נכלל ללא פירוט' : ''
+  const context = [tx._owner === 'joint' ? 'משותף' : tx._owner, note].filter(Boolean).join(' · ')
+  return context ? <small className="row-context">{context}</small> : null
+}
+
 const MobileTransactionCard = memo(function MobileTransactionCard({
   tx,
   onClick,
@@ -111,6 +120,7 @@ const MobileTransactionCard = memo(function MobileTransactionCard({
               {formatCurrency(amount, tx._is_refund)}
             </span>
           </div>
+          <RowContext tx={tx}/>
           <div className="transaction-mobile-meta">
             {tx._is_refund && <span>זיכוי</span>}
             <span>{formatDate(tx.תאריך)}</span>

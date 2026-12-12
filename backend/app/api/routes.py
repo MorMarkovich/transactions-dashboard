@@ -35,6 +35,7 @@ from ..services.data_processor import (
     drop_neutral_financing, match_refunds,
 )
 from ..services.source_identity import restore_deduplication_key
+from ..services.statement_view import spending_breakdown, statement_view
 from ..services.settlement_reconciliation import classify_settlements, imported_bank_outflows, reconciliation_totals
 from ..services.transaction_amounts import (
     SALARY_CATEGORY, detect_refunds, income_mask, refund_mask, salary_income_mask, spending_mask, spending_rows,
@@ -643,6 +644,7 @@ def restore_session(body: RestoreSessionRequest):
         # (which can no longer rely on isna() but still uses the explicit
         # marker for new uploads).
         if 'תאריך_חיוב' in df.columns and 'תאריך' in df.columns:
+            df['_billing_date_imputed'] = df['תאריך_חיוב'].isna()
             df['תאריך_חיוב'] = df['תאריך_חיוב'].fillna(df['תאריך'])
             df['חודש_חיוב'] = df['תאריך_חיוב'].dt.strftime('%m/%Y')
 
@@ -2970,6 +2972,14 @@ def _cumulative_expenses(expenses: pd.DataFrame, month: str, date_type: str, tod
     return [round(_sanitize(float(amount)), 2) for amount in running]
 
 
+@router.get("/card-statements")
+@_offload
+def get_card_statements(sessionId: str = Query(...)):
+    if sessionId not in sessions:
+        raise HTTPException(status_code=404, detail="Session not found")
+    return statement_view(sessions[sessionId])
+
+
 @router.get("/charts/v2/month-overview")
 @_offload
 def get_month_overview(
@@ -3026,6 +3036,7 @@ def get_month_overview(
         "total_expenses": total_expenses,
         "total_income": total_income,
         "transaction_count": int(len(expenses)),
+        "breakdown": spending_breakdown(scoped),
         **({"settlements": reconciliation} if reconciliation else {}),
         **({"spending_partial": True} if spending_partial else {}),
         **({"imported_bank_outflow": cash_outflow} if cash_outflow else {}),
