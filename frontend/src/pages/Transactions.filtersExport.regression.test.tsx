@@ -4,7 +4,7 @@ import { render, screen, fireEvent, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { vi, describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest'
 import Transactions from './Transactions'
-import { FilterProvider } from '../context/FilterContext'
+import { FilterProvider, useDashboardFilters } from '../context/FilterContext'
 import { transactionsApi } from '../services/api'
 
 vi.mock('../lib/AuthContext', async () => {
@@ -169,4 +169,21 @@ describe('date chips use the local calendar day', () => {
     expect(lastCallFilters().start_date).toBe(expected)
     expect(lastCallFilters().end_date).toBe(expected)
   })
+})
+
+
+it('uses separate saved paging and search for each owner in a monthly drilldown', async () => {
+  function Switch() {
+    const { setOwner } = useDashboardFilters()
+    return <button onClick={() => setOwner('Example owner')}>Switch owner</button>
+  }
+  sessionStorage.setItem('tx-view:v1:s1:billing:05/2026', JSON.stringify({ page: 3, filters: { search: 'other scope' } }))
+  render(
+    <MemoryRouter initialEntries={['/transactions?session_id=s1&month=05%2F2026&date_type=billing']}>
+      <FilterProvider><Switch /><Transactions /></FilterProvider>
+    </MemoryRouter>,
+  )
+  await waitFor(() => expect(lastCallFilters()).toMatchObject({ search: 'other scope', month: '05/2026', date_type: 'billing' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Switch owner' }))
+  await waitFor(() => expect(lastCallFilters()).toMatchObject({ page: 1, search: undefined, month: '05/2026', date_type: 'billing' }))
 })

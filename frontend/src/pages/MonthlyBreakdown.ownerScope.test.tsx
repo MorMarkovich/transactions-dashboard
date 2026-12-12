@@ -108,3 +108,12 @@ it('a superseded owner request never overwrites the newer owner data', async () 
   expect(screen.queryByText('נתוני כולם')).toBeNull()
   expect(screen.getByText('נתוני שלי')).toBeInTheDocument()
 })
+
+it('explains why comparison is unavailable for partial spending periods', async () => {
+  mocked.getCategoryMonthlyComparison.mockResolvedValueOnce({
+    months: [], categories: [], month_totals: {}, grand_total: 0, partial_months: ['10/2026'],
+  })
+  renderPage()
+  expect(await screen.findByText('השוואת ההוצאות אינה זמינה')).toBeVisible()
+  expect(screen.getByText(/סיכום ההוצאות חלקי בחודשים 10\/2026/)).toBeVisible()
+})

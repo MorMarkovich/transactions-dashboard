@@ -28,7 +28,7 @@ const expenses = [
 ]
 const transaction = { id: 1, תאריך: '2025-10-10', תאריך_חיוב: '2025-10-21', תיאור: 'קנייה במכולת', קטגוריה: 'אוכל', סכום: -120 }
 
-async function openOverview(page: Page, withPace = false) {
+async function openOverview(page: Page, withPace = false, withBankOutflow = false) {
   const encode = (value: object) => Buffer.from(JSON.stringify(value)).toString('base64url')
   const expiration = Math.floor(Date.now() / 1000) + 3600
   await page.addInitScript(session => {
@@ -56,7 +56,7 @@ async function openOverview(page: Page, withPace = false) {
         return route.fulfill({ json: { session_id: 'overview-demo' } })
       case '/api/charts/v2/monthly':
         expect(url.searchParams.get('include_income')).toBe('true')
-        return route.fulfill({ json: { months } })
+        return route.fulfill({ json: { months: months.map(item => withBankOutflow && item.month === '10/2025' ? { ...item, spending_partial: true } : item) } })
       case '/api/charts/v2/month-overview': {
         const transactionBasis = url.searchParams.get('date_type') === 'transaction'
         const cumulative = month === '10/2025'
@@ -68,6 +68,9 @@ async function openOverview(page: Page, withPace = false) {
           month, total_expenses: selected?.amount ?? 0, total_income: selected?.income ?? 0,
           transaction_count: selected ? 105 : 0,
           categories: !selected ? [] : month === '10/2025' ? expenses : [{ name: 'אוכל', expenses: selected.amount, income: 0 }],
+          ...(withBankOutflow && month === '10/2025' ? { imported_bank_outflow: {
+            currency: 'ILS', posted_debits_cents: 1565001, issuer_debits_cents: 1200000, other_debits_cents: 365001,
+          }, settlements: { currency: 'ILS', matched_import_cents: 0, unresolved_cents: 15050, bank_only_cents: 0 } } : {}),
           ...(withPace ? { cumulative_expenses: cumulative } : {}),
         } })
       }
@@ -278,4 +281,27 @@ test('spending pace compares equal days and keeps future charges separate', asyn
     await testInfo.attach(`spending-pace-${theme}`, { body: await pace.screenshot(), contentType: 'image/png' })
     if (theme === 'dark') await page.getByRole('banner').getByRole('button', { name: 'מעבר למצב בהיר' }).click()
   }
+})
+
+
+test('bank-posted outflow stays separate from spending and shows its breakdown', async ({ page }, info) => {
+  await openOverview(page, false, true)
+  const overview = page.getByRole('region', { name: 'תמונת מצב חודשית' })
+  await expect(overview.locator('.finance-main-amount')).toContainText('13,725.00')
+  await expect(overview.getByRole('status')).toContainText('150.50')
+  await expect(overview.getByText('לא זמין: סיכום הוצאות חלקי')).toBeVisible()
+  await expect(overview.getByText('הוצאות ביחס להכנסות')).toHaveCount(0)
+  await expect(overview.getByText(/ההשוואה לא מוצגת/)).toBeVisible()
+  const chart = page.getByRole('region', { name: 'הכנסות מול הוצאות' })
+  const partialMonth = chart.getByRole('button', { name: /אוקטובר 2025.*הוצאות חלקיות/ })
+  await expect(partialMonth).toBeVisible()
+  await expect(partialMonth.locator('.finance-expense-marker')).toHaveCount(0)
+  await expect(chart.getByText(/עמודת ההוצאות לא מוצגת בחודשים/)).toBeVisible()
+  const bank = overview.getByText('חיובים שירדו בבנק לפי תאריך התנועה:', { exact: false })
+  await expect(bank).toContainText('15,650.01')
+  await bank.click()
+  await expect(overview.getByText('12,000.00', { exact: false })).toBeVisible()
+  await expect(overview.getByText('3,650.01', { exact: false })).toBeVisible()
+  await info.attach('bank-reconciliation-overview', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
+  await info.attach('bank-reconciliation-chart', { body: await chart.screenshot(), contentType: 'image/png' })
 })

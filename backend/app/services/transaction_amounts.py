@@ -4,9 +4,17 @@ import re
 import pandas as pd
 
 from ..core.constants import FINANCING_CATEGORY
+from .settlement_reconciliation import excluded_settlement_mask
 
 
 REFUND_PATTERN = re.compile(r'\b(?:refund(?:ed)?|chargeback|זיכוי|החזר|ביטול עסקה)\b', re.IGNORECASE)
+SALARY_CATEGORY = 'משכורת'
+_PAYROLL_PATTERN = re.compile(
+    r'\b(?:משכורת|משכורות|שכר\s+(?:עבודה|חודש)|(?:העבר(?:ת)?|העב|הפקדת|תשלום)\s+שכר|salary|payroll)\b'
+    r"|(?<!\w)שכ[\"״׳']?ע(?!\w)",
+    re.IGNORECASE,
+)
+_PAYROLL_REVERSAL_PATTERN = re.compile(r'\b(?:refund(?:ed)?|chargeback|החזר|ביטול|תיקון)\b', re.IGNORECASE)
 _INCOME_PATTERN = re.compile(
     r'\b(?:salary|payroll|pension|משכורת|שכר עבודה|העברת שכר|העב שכר|קצבה|קצבת|מענק|דמי לידה|דמי אבטלה)\b'
     r'|^(?:הכנסה|ריבית זכות|דיבידנד)\b',
@@ -20,10 +28,23 @@ _BANK_CREDIT_PATTERN = re.compile(
 )
 
 
+def salary_description_mask(descriptions: pd.Series) -> pd.Series:
+    """Match specific payroll wording, not bare 'שכר' or an amount threshold."""
+    text = descriptions.fillna('').astype(str).str.strip()
+    return text.str.contains(_PAYROLL_PATTERN) & ~text.str.contains(_PAYROLL_REVERSAL_PATTERN)
+
+
+def salary_income_mask(df: pd.DataFrame) -> pd.Series:
+    """Clearly labeled incoming payroll, never a debit or a merchant refund."""
+    if 'סכום' not in df or 'תיאור' not in df:
+        return pd.Series(False, index=df.index)
+    return df['סכום'].gt(0) & salary_description_mask(df['תיאור'])
+
+
 def non_refund_credit_mask(descriptions: pd.Series) -> pd.Series:
     """Recognize incoming money with a documented purpose of its own."""
     text = descriptions.fillna('').astype(str).str.strip()
-    return text.str.contains(_INCOME_PATTERN) | text.str.contains(_BANK_CREDIT_PATTERN)
+    return text.str.contains(_INCOME_PATTERN) | text.str.contains(_BANK_CREDIT_PATTERN) | salary_description_mask(text)
 
 
 def detect_refunds(df: pd.DataFrame) -> pd.Series:
@@ -45,13 +66,13 @@ def refund_mask(df: pd.DataFrame) -> pd.Series:
     refunds = df['_is_refund'].eq(True) if '_is_refund' in df else detect_refunds(df)
     if 'קטגוריה' in df:
         refunds &= ~df['קטגוריה'].eq(FINANCING_CATEGORY)
-    return refunds
+    return refunds & ~salary_income_mask(df)
 
 
 def spending_mask(df: pd.DataFrame) -> pd.Series:
     if 'סכום' not in df:
         return pd.Series(False, index=df.index)
-    return (df['סכום'] < 0) | refund_mask(df)
+    return ((df['סכום'] < 0) | refund_mask(df)) & ~excluded_settlement_mask(df)
 
 
 def income_mask(df: pd.DataFrame) -> pd.Series:

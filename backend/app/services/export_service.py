@@ -8,6 +8,7 @@ from io import BytesIO
 from typing import Optional
 
 from .data_processor import drop_neutral_financing
+from .settlement_reconciliation import reconciliation_totals
 from .transaction_amounts import income_mask, spending_mask
 
 # Column order in the exported workbook. Optional columns are included only
@@ -39,7 +40,7 @@ def _is_missing(value) -> bool:
         return False
 
 
-def _write_category_summary(workbook, df, header_format, amount_format):
+def _write_category_summary(workbook, df, header_format, amount_format, spending_partial=False):
     """Use the ledger's income/expense totals for the filtered rows."""
     stats = drop_neutral_financing(df).copy()
     if 'קטגוריה' not in stats:
@@ -58,7 +59,14 @@ def _write_category_summary(workbook, df, header_format, amount_format):
     sheet.right_to_left()
     sheet.freeze_panes(1, 0)
     sheet.autofilter(0, 0, len(summary), len(summary.columns) - 1)
-    sheet.write_row(0, 0, summary.columns, header_format)
+    rec = reconciliation_totals(df)
+    headings = list(summary.columns)
+    if spending_partial or (rec and rec['unresolved_cents']):
+        headings[2] = 'הוצאות (סיכום חלקי)'
+        sheet.write_string(len(summary) + 2, 0, 'חיובי אשראי בבנק טרם הותאמו ואינם כלולים בסיכום ההוצאות.')
+        if rec and rec['unresolved_cents']:
+            sheet.write_number(len(summary) + 2, 2, rec['unresolved_cents'] / 100, amount_format)
+    sheet.write_row(0, 0, headings, header_format)
     sheet.set_column(0, 0, 28)
     sheet.set_column(1, 1, 12)
     sheet.set_column(2, 3, 18, amount_format)
@@ -70,7 +78,7 @@ def _write_category_summary(workbook, df, header_format, amount_format):
         sheet.write_number(index, 3, income)
 
 
-def export_to_excel(df: pd.DataFrame, filters: Optional[dict] = None) -> BytesIO:
+def export_to_excel(df: pd.DataFrame, filters: Optional[dict] = None, *, spending_partial: bool = False) -> BytesIO:
     """ייצוא ל-Excel עם עיצוב מקצועי.
 
     Semantics contract with the ledger the user sees:
@@ -167,7 +175,7 @@ def export_to_excel(df: pd.DataFrame, filters: Optional[dict] = None) -> BytesIO
         for col_num, col in enumerate(columns):
             worksheet.set_column(col_num, col_num, _COLUMN_WIDTHS.get(col, 18))
 
-        _write_category_summary(workbook, export_df, header_format, amount_format)
+        _write_category_summary(workbook, df, header_format, amount_format, spending_partial)
 
     output.seek(0)
     return output

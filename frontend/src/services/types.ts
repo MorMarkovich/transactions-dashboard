@@ -37,6 +37,7 @@ export interface TransactionResponse {
   expense_count?: number;
   income_count?: number;
   total_expenses?: number;
+  spending_partial?: boolean;
   total_income?: number;
   median_transaction?: number;
   max_transaction?: { description: string; amount: number } | null;
@@ -123,6 +124,7 @@ export interface DonutChartData {
 }
 
 export interface TransactionFilters {
+  hide_salary?: boolean;
   month?: string;
   date_type?: 'transaction' | 'billing';
   start_date?: string;
@@ -156,7 +158,7 @@ export interface IncomeSourcesData {
 }
 
 export interface RawMonthlyData {
-  months: { month: string; amount: number; income?: number }[];
+  months: { month: string; amount: number; income?: number; spending_partial?: boolean }[];
 }
 
 export interface RawWeekdayData {
@@ -326,10 +328,23 @@ export interface MonthOverviewCategory {
 
 export interface MonthOverviewData {
   month: string
+  spending_partial?: boolean
   categories: MonthOverviewCategory[]
   total_expenses: number
   total_income: number
   transaction_count: number
+  imported_bank_outflow?: {
+    currency: 'ILS'
+    posted_debits_cents: number
+    issuer_debits_cents: number
+    other_debits_cents: number
+  }
+  settlements?: {
+    currency: 'ILS'
+    matched_import_cents: number
+    unresolved_cents: number
+    bank_only_cents: number
+  }
   /** One cumulative amount per elapsed calendar day. Null if daily attribution is unavailable. */
   cumulative_expenses?: number[] | null
 }
@@ -396,6 +411,7 @@ export interface CategoryMonthlyComparisonRow {
 
 export interface CategoryMonthlyComparisonData {
   months: string[]
+  partial_months?: string[]
   categories: CategoryMonthlyComparisonRow[]
   month_totals: Record<string, number>
   grand_total: number

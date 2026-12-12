@@ -37,3 +37,43 @@ describe('MonthlyPulse', () => {
   it('does not show stale current month amounts', () => { render(<MonthlyPulse {...props} month="11/2026" loading={true}/>); expect(screen.queryByText('₪200.00')).not.toBeInTheDocument(); expect(screen.getByText('מעדכנים את הסיכום')).toBeInTheDocument() })
   it('surfaces a comparison request failure', async () => { vi.mocked(transactionsApi.getMonthOverview).mockRejectedValue(new Error('offline')); render(<MonthlyPulse {...props}/>); expect(await screen.findByText('ההשוואה אינה זמינה כרגע')).toBeInTheDocument() })
 })
+
+
+it('labels incomplete spending when bank settlements do not have a reliable match', () => {
+  render(<MonthlyPulse {...props} overview={{...current, settlements: {
+    currency: 'ILS', matched_import_cents: 0, unresolved_cents: 22032, bank_only_cents: 0,
+  }}} />)
+  const notice = screen.getByRole('status')
+  expect(notice.textContent).toContain('220.32')
+  expect(notice.textContent).toContain('אינם כלולים בסך ההוצאות')
+})
+
+
+it('withholds net, ratio, changes and pace when current spending is partial', async () => {
+  const { container } = render(<MonthlyPulse {...props} overview={{...current, cumulative_expenses: [100, 200], settlements: {
+    currency: 'ILS', matched_import_cents: 0, unresolved_cents: 22032, bank_only_cents: 0,
+  }}} />)
+  expect(screen.getByText('לא זמין: סיכום הוצאות חלקי')).toBeVisible()
+  expect(screen.queryByText('הוצאות ביחס להכנסות')).not.toBeInTheDocument()
+  expect(await screen.findByText(/ההשוואה לא מוצגת/)).toBeVisible()
+  expect(container.querySelector('.finance-delta')).toBeNull()
+})
+
+it('withholds comparisons with a partial prior month but keeps a complete current net', async () => {
+  vi.mocked(transactionsApi.getMonthOverview).mockResolvedValue({...prior, settlements: {
+    currency: 'ILS', matched_import_cents: 0, unresolved_cents: 100, bank_only_cents: 0,
+  }})
+  const { container } = render(<MonthlyPulse {...props} />)
+  expect(await screen.findByText(/ההשוואה לא מוצגת/)).toBeVisible()
+  expect(container.querySelector('.finance-net')?.textContent).toContain('300.00')
+  expect(container.querySelector('.finance-delta')).toBeNull()
+})
+
+it('shows a partial scope notice without leaking the excluded owner amount', () => {
+  render(<MonthlyPulse {...props} owner="Example owner" overview={{...current, spending_partial: true, settlements: {
+    currency: 'ILS', matched_import_cents: 0, unresolved_cents: 0, bank_only_cents: 0,
+  }}} />)
+  expect(screen.getByRole('status')).toHaveTextContent('יש חיובי אשראי בבנק')
+  expect(screen.getByRole('status')).not.toHaveTextContent('₪')
+  expect(screen.getByText('לא זמין: סיכום הוצאות חלקי')).toBeVisible()
+})

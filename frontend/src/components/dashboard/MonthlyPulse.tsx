@@ -129,18 +129,21 @@ export default function MonthlyPulse(props: Props) {
   const comparison = result?.key === comparisonKey ? result : null
   const previous = comparison?.data
   const hasPrevious = previous && (previous.transaction_count > 0 || previous.total_income > 0)
-  const change = current && hasPrevious ? spendingChange(current.total_expenses, previous.total_expenses) : null
-  const changes = current && hasPrevious ? categoryChanges(current, previous) : []
+  const currentPartial = current?.spending_partial === true || (current?.settlements?.unresolved_cents ?? 0) > 0
+  const priorPartial = previous?.spending_partial === true || (previous?.settlements?.unresolved_cents ?? 0) > 0
+  const comparisonPartial = currentPartial || priorPartial
+  const change = current && hasPrevious && !comparisonPartial ? spendingChange(current.total_expenses, previous.total_expenses) : null
+  const changes = current && hasPrevious && !comparisonPartial ? categoryChanges(current, previous) : []
   const net = current ? spendingChange(current.total_income, current.total_expenses).amount : 0
-  const incomeUsed = current && current.total_income > 0 ? current.total_expenses / current.total_income : null
+  const incomeUsed = current && !currentPartial && current.total_income > 0 ? current.total_expenses / current.total_income : null
   const shownChanges = expandedFor === comparisonKey ? changes : changes.slice(0, 3)
   const currentIsOpen = month ? isOpenMonth(month) : false
   const pace = current?.cumulative_expenses
   const previousPace = hasPrevious ? previous.cumulative_expenses ?? null : null
-  const hasPace = Boolean(pace?.length && current
+  const hasPace = Boolean(!comparisonPartial && pace?.length && current
     && (current.transaction_count > 0 || (current.total_income > 0 && previousPace?.some(amount => amount > 0))))
   const elapsedExpenses = pace ? (pace.at(-1) ?? 0) : null
-  const futureExpenses = currentIsOpen && current && elapsedExpenses !== null
+  const futureExpenses = currentIsOpen && current && !currentPartial && elapsedExpenses !== null
     ? spendingChange(current.total_expenses, elapsedExpenses).amount : 0
   const displayAmount = (amount: number | undefined, signed = false) => (
     amount !== undefined ? <bdi dir="ltr">{formatCurrency(amount, signed)}</bdi> : loading ? 'טוען...' : '—'
@@ -149,6 +152,7 @@ export default function MonthlyPulse(props: Props) {
   const periodComparison = (
     <div className="finance-period-comparison">
       {!month || (!current && !loading) ? <p className="finance-muted">נתוני החודש אינם זמינים.</p>
+            : comparisonPartial ? <p className="finance-muted">ההשוואה לא מוצגת: בחודש אחד לפחות יש חיובי אשראי שטרם הותאמו.</p>
             : loading || (priorMonth && !comparison) ? <p className="finance-muted">טוען השוואה…</p>
               : comparison && !previous ? (
                 <div className="finance-retry"><p>ההשוואה אינה זמינה כרגע</p><button type="button" className="finance-action" onClick={() => setRetry(value => value + 1)}>נסו שוב</button></div>
@@ -198,6 +202,11 @@ export default function MonthlyPulse(props: Props) {
               {futureExpenses > 0 && <span className="finance-spending-future">
                 מתוכן <bdi dir="ltr">{formatCurrency(futureExpenses)}</bdi> שתאריכן בהמשך
               </span>}
+              {currentPartial && <span className="finance-spending-future" role="status">
+                {current?.settlements?.unresolved_cents ? <>
+                  הסיכום חלקי: <bdi dir="ltr">{formatCurrency(current.settlements.unresolved_cents / 100)}</bdi> בחיובי אשראי בבנק טרם הותאמו לפירוט ואינם כלולים בסך ההוצאות.
+                </> : 'הסיכום חלקי: יש חיובי אשראי בבנק שטרם הותאמו לפירוט בחודש הזה.'}
+              </span>}
             </div>
             <div className="finance-kpi finance-income">
               <span><ArrowDownLeft size={16} aria-hidden="true" /> הכנסות שנקלטו</span>
@@ -205,9 +214,17 @@ export default function MonthlyPulse(props: Props) {
             </div>
             <div className="finance-kpi finance-net">
               <span><ArrowUpRight size={16} aria-hidden="true" /> הכנסות פחות הוצאות</span>
-              <strong className={net < 0 ? 'amount-negative' : net > 0 ? 'amount-positive' : undefined}>{displayAmount(current ? net : undefined, true)}</strong>
+              {currentPartial ? <strong>לא זמין: סיכום הוצאות חלקי</strong> : <strong className={net < 0 ? 'amount-negative' : net > 0 ? 'amount-positive' : undefined}>{displayAmount(current ? net : undefined, true)}</strong>}
             </div>
           </div>
+          {current?.imported_bank_outflow && !category && subcategories.length === 0 && (
+            <details className="finance-income-share">
+              <summary>חיובים שירדו בבנק לפי תאריך התנועה: <bdi dir="ltr">{formatCurrency(current.imported_bank_outflow.posted_debits_cents / 100)}</bdi></summary>
+              <p>מתוך נתוני הבנק שנקלטו. הסכום אינו נוסף להוצאות ואינו מעיד על קליטה מלאה של החודש.</p>
+              <div><span>חיובי חברות אשראי שזוהו</span><bdi dir="ltr">{formatCurrency(current.imported_bank_outflow.issuer_debits_cents / 100)}</bdi></div>
+              <div><span>שאר החיובים בבנק</span><bdi dir="ltr">{formatCurrency(current.imported_bank_outflow.other_debits_cents / 100)}</bdi></div>
+            </details>
+          )}
           {incomeUsed !== null && (
             <div className="finance-income-share">
               <div>
@@ -242,8 +259,8 @@ export default function MonthlyPulse(props: Props) {
                 <h2>מה השתנה?</h2>
                 {priorMonth && <p>לעומת {formatMonthLabel(priorMonth)}</p>}
               </div></div>
-              {pace === null && <p className="finance-muted">בחודש הזה יש הוצאות ללא תאריך מתאים להצגה יומית.</p>}
-              {pace?.length === 0 && <p className="finance-muted">החודש טרם התחיל.</p>}
+              {!comparisonPartial && pace === null && <p className="finance-muted">בחודש הזה יש הוצאות ללא תאריך מתאים להצגה יומית.</p>}
+              {!comparisonPartial && pace?.length === 0 && <p className="finance-muted">החודש טרם התחיל.</p>}
               {periodComparison}
             </>
           )}

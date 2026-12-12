@@ -16,7 +16,7 @@ export default function MonthlyActivity({ months, selectedMonth, onSelect, onCom
   const index = months.findIndex(item => item.month === selectedMonth)
   const start = index < 0 ? Math.max(0, months.length - 6) : Math.min(Math.max(0, index - 4), Math.max(0, months.length - 6))
   const visible = months.slice(start, start + 6)
-  const maximum = Math.max(1, ...visible.flatMap(month => [month.amount, month.income ?? 0]))
+  const maximum = Math.max(1, ...visible.flatMap(month => [month.spending_partial ? 0 : month.amount, month.income ?? 0]))
   const step = 10 ** Math.floor(Math.log10(maximum)) / 2
   const scale = Math.ceil(maximum / step) * step
   const selected = months[index]
@@ -46,12 +46,12 @@ export default function MonthlyActivity({ months, selectedMonth, onSelect, onCom
           const open = isOpenMonth(item.month)
           return (
             <button type="button" key={item.month} aria-pressed={item.month === selectedMonth} onClick={() => onSelect(item.month)}
-              aria-label={`${label}${open ? ', חודש פתוח או עתידי' : ''}, הוצאות ${formatCurrency(item.amount)}, הכנסות ${formatCurrency(income)}`}>
+              aria-label={`${label}${open ? ', חודש פתוח או עתידי' : ''}, ${item.spending_partial ? 'הוצאות חלקיות, עמודת הוצאות לא מוצגת' : `הוצאות ${formatCurrency(item.amount)}`}, הכנסות ${formatCurrency(income)}`}>
               <div className="finance-bar-pair" aria-hidden="true">
-                <i className="finance-expense-marker" style={{ height: `${item.amount / scale * 100}%` }} />
+                {item.spending_partial ? <i /> : <i className="finance-expense-marker" style={{ height: `${item.amount / scale * 100}%` }} />}
                 <i className="finance-income-marker" style={{ height: `${income / scale * 100}%` }} />
               </div>
-              <span aria-hidden="true">{item.month.slice(0, 2)}/{item.month.slice(-2)}{open && <sup>*</sup>}</span>
+              <span aria-hidden="true">{item.month.slice(0, 2)}/{item.month.slice(-2)}{open && <sup>*</sup>}{item.spending_partial && <sup>†</sup>}</span>
             </button>
           )
         })}
@@ -59,9 +59,10 @@ export default function MonthlyActivity({ months, selectedMonth, onSelect, onCom
       </div>
       {selected && <div className="finance-plot-values">
         <strong>{formatMonthLabel(selected.month)}</strong>
-        <span>הוצאות <bdi dir="ltr">{formatCurrency(selected.amount)}</bdi></span>
+        {selected.spending_partial ? <span>הוצאות חלקיות, העמודה לא מוצגת</span> : <span>הוצאות <bdi dir="ltr">{formatCurrency(selected.amount)}</bdi></span>}
         <span>הכנסות <bdi dir="ltr">{formatCurrency(selected.income ?? 0)}</bdi></span>
       </div>}
+      {visible.some(item => item.spending_partial) && <p className="finance-muted finance-chart-note">† עמודת ההוצאות לא מוצגת בחודשים שסיכום ההוצאות שלהם חלקי.</p>}
       {visible.some(item => isOpenMonth(item.month)) && <p className="finance-muted finance-chart-note">* חודש פתוח או עתידי</p>}
       </>}
     </section>

@@ -24,6 +24,7 @@ expects from a MAX-style file (תאריך עסקה / תאריך חיוב / סכ�
 from __future__ import annotations
 
 import re
+from decimal import Decimal
 import logging
 from typing import Optional
 import pandas as pd
@@ -126,9 +127,25 @@ def _extract_tx(tokens: list[str], in_domestic: bool) -> Optional[dict]:
     if not nums:
         return None
 
-    # The ₪ charge is the leftmost-on-PDF (= last in our RTL-sorted row).
+    # The domestic details column can be left of the charge and print
+    # 'הנחה <amount> ₪ ...'. Apply only that explicit line-level discount
+    # when it follows both the original purchase and billed amounts.
+    net_amount = Decimal(nums[-1].replace(',', ''))
+    if in_domestic:
+        for i in range(2, len(rest) - 2):
+            if (
+                rest[i] in ('החנה', 'הנחה')
+                and all(_NUM_RE.fullmatch(t) for t in rest[i-2:i])
+                and _NUM_RE.fullmatch(rest[i + 1])
+                and rest[i + 2] == '₪'
+            ):
+                billed = Decimal(rest[i - 1].replace(',', ''))
+                discount = Decimal(rest[i + 1].replace(',', ''))
+                if 0 < discount <= billed:
+                    net_amount = billed - discount
+                    break
     try:
-        charge = float(nums[-1].replace(',', ''))
+        charge = float(net_amount)
     except ValueError:
         return None
 
