@@ -492,3 +492,26 @@ test('an unavailable owner month is explained, and a broken scope cannot display
   await page.getByRole('button', { name: 'איפוס מסננים' }).click()
   await expect(amount).toContainText('13,725.00')
 })
+
+test('salary-only selection and month stay active when switching account owners', async ({ page }) => {
+  await openOverview(page)
+  await page.goto('/income?session_id=overview-demo')
+  const salary = page.getByRole('button', { name: 'משכורות בלבד' })
+  await salary.click()
+  const month = page.locator('.income-filters .ui-select-trigger[aria-label="חודש"]')
+  await month.click()
+  await page.getByRole('option', { name: '10/2025' }).click()
+  await expect(month).toContainText('10/2025')
+  const request = page.waitForRequest(req => {
+    const url = new URL(req.url())
+    return url.pathname === '/api/income-analysis' && url.searchParams.get('sessionId') === 'overview-demo::filtered'
+  })
+  await page.getByRole('group', { name: 'סינון לפי בעלים' }).getByRole('button', { name: 'שלי' }).click()
+  const params = new URL((await request).url()).searchParams
+  expect(params.get('category')).toBe('משכורת')
+  expect(params.get('month')).toBe('10/2025')
+  expect(params.get('date_type')).toBe('billing')
+  await expect(salary).toHaveAttribute('aria-pressed', 'true')
+  await expect(month).toContainText('10/2025')
+  await expect(page.locator('.workspace-metric strong').first()).toContainText('19,000.00')
+})

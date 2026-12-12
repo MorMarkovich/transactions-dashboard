@@ -723,7 +723,7 @@ export const transactionsApi = {
    * Income broken down by source (where it came from). Respects the scoped
    * session, so it follows the per-person filter.
    */
-  getIncomeAnalysis: async (sessionId: string, filters?: { date_type?: 'transaction' | 'billing'; month?: string; source?: string; category?: string }, signal?: AbortSignal): Promise<IncomeAnalysisData> => {
+  getIncomeAnalysis: async (sessionId: string, filters?: { date_type?: 'transaction' | 'billing' | 'posted'; month?: string; source?: string; category?: string }, signal?: AbortSignal): Promise<IncomeAnalysisData> => {
     const response = await api.get<IncomeAnalysisData>('/api/income-analysis', { params: { sessionId, ...filters }, signal });
     return response.data;
   },

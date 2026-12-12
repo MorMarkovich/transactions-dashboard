@@ -206,5 +206,9 @@ def test_income_analysis_tracks_dashboard_month_and_repeat_flags_on_selected_bas
                     key = 'possible_salary_repeats'
                     assert detail.get(key, 0) == overview['breakdown'][key] == point.get(key, 0)
             assert client.get(path, params=dict(params, month='12/2026')).json()['count'] == 0
+            posted = client.get(path, params=dict(params, month='12/2026', date_type='posted')).json()
+            assert posted['total'] == 4200.10 and posted['possible_salary_repeats'] == 1
+            assert all(t['month'] == '12/2026' for t in posted['transactions'])
+            assert client.get(path, params=params).json() == default
         finally:
             _remove_session(sid)

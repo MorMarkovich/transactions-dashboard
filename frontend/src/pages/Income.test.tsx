@@ -140,6 +140,16 @@ describe('income month attribution', () => {
     expect(screen.queryByText('10/2026')).toBeNull()
   })
 
+  it('can compare actual deposits to shifted income without moving the dashboard month', async () => {
+    renderPage()
+    await screen.findByText('11/2026')
+    getIncomeAnalysis.mockResolvedValue({...shifted, transactions:[{...shifted.transactions[0], month:'10/2026'}]})
+    fireEvent.click(screen.getByRole('button',{name:'לפי תאריך ההפקדה'}))
+    await screen.findByText('10/2026')
+    expect(getIncomeAnalysis.mock.calls.at(-1)?.[1].date_type).toBe('posted')
+    expect(sessionStorage.getItem('dash-date-type')).toBeNull()
+  })
+
   it('never shows a stale month under a different basis after a failed switch', async () => {
     renderPage()
     await screen.findByText('11/2026')

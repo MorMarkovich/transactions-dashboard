@@ -17,21 +17,37 @@ import { useDashboardFilterSelection } from '../context/FilterContext'
 import type { IncomeAnalysisData, IncomeTransactionDetail, Transaction } from '../services/types'
 import { formatCurrency, formatDate, hebOwner } from '../utils/formatting'
 
-type IncomeBasis = 'billing' | 'transaction'
+type IncomeBasis = 'billing' | 'transaction' | 'posted'
 
 export default function Income() {
+  const [params] = useSearchParams()
+  return <IncomeScope key={params.get('session_id')} />
+}
+
+function IncomeScope() {
+  const [month, setMonth] = useState('')
+  const [category, setCategory] = useState('')
   const [basis,setBasis] = useState<IncomeBasis>(() => {
     try { return sessionStorage.getItem('dash-date-type') === 'transaction' ? 'transaction' : 'billing' }
     catch { return 'billing' }
   })
   const scope = useDashboardFilterSelection()
-  const [params] = useSearchParams()
   // A failed or slow owner change must not expose the previous owner's
   // results, available sources or expanded transaction under the new name.
-  return <IncomeView key={JSON.stringify([params.get('session_id'), scope])} basis={basis} setBasis={setBasis} />
+  return <IncomeView key={JSON.stringify(scope)} basis={basis} setBasis={setBasis}
+    month={month} setMonth={setMonth} category={category} setCategory={setCategory} />
 }
 
-function IncomeView({basis,setBasis}: {basis:IncomeBasis; setBasis:(basis:IncomeBasis)=>void}) {
+interface IncomeSelection {
+  basis: IncomeBasis
+  setBasis: (basis: IncomeBasis) => void
+  month: string
+  setMonth: (month: string) => void
+  category: string
+  setCategory: (category: string) => void
+}
+
+function IncomeView({basis, setBasis, month, setMonth, category, setCategory}: IncomeSelection) {
   const { owner, category: dashboardCategory, subcategories } = useDashboardFilterSelection()
   const [params] = useSearchParams(); const sessionId = params.get('session_id')
   const categoryColor = useCategoryColor()
@@ -44,7 +60,7 @@ function IncomeView({basis,setBasis}: {basis:IncomeBasis; setBasis:(basis:Income
   },[sessionId])
   const [data,setData]=useState<IncomeAnalysisData|null>(null); const [loading,setLoading]=useState(false)
   const [loadError,setLoadError]=useState(false); const [reloadTick,setReloadTick]=useState(0)
-  const [month,setMonth]=useState(''); const [source,setSource]=useState(''); const [category,setCategory]=useState(''); const [search,setSearch]=useState('')
+  const [source,setSource]=useState(''); const [search,setSearch]=useState('')
   const [selectedId, setSelectedId] = useState<IncomeTransactionDetail['id'] | null>(null)
   const [editTransaction, setEditTransaction] = useState<Transaction | null>(null)
   useEffect(() => {
@@ -82,7 +98,7 @@ function IncomeView({basis,setBasis}: {basis:IncomeBasis; setBasis:(basis:Income
   useEffect(() => {
     if (selectedId !== null && !visible.some(item => item.id === selectedId)) setSelectedId(null)
   }, [selectedId, visible])
-  const basisLabel = basis === 'billing' ? 'חודש חיוב' : 'חודש עסקה'
+  const basisLabel = { billing: 'חודש חיוב', transaction: 'חודש עסקה', posted: 'חודש ההפקדה' }[basis]
   function changeBasis(next: IncomeBasis) {
     if (next === basis) return
     // A failed basis switch must not put the previous grouping under a new label.
@@ -102,11 +118,14 @@ function IncomeView({basis,setBasis}: {basis:IncomeBasis; setBasis:(basis:Income
     <div className="income-page" dir="rtl">
       <PageHeader title="הכנסות" subtitle="מקורות הכנסה, מגמות לאורך זמן ופירוט לפי עסקה" icon={Wallet} actions={(owners.length>1 || owner) && <OwnerSwitch owners={owners}/>} />
       {sessionId && <>
-        <div className="view-pills income-types" role="group" aria-label="שיוך הכנסות לחודשים">
+        <div className="view-pills income-types" style={{ flexWrap: 'wrap' }} role="group" aria-label="שיוך הכנסות לחודשים">
           <button type="button" aria-pressed={basis === 'billing'} onClick={() => changeBasis('billing')}>לפי חודש חיוב</button>
           <button type="button" aria-pressed={basis === 'transaction'} onClick={() => changeBasis('transaction')}>לפי חודש עסקה</button>
+          <button type="button" aria-pressed={basis === 'posted'} onClick={() => changeBasis('posted')}>לפי תאריך ההפקדה</button>
         </div>
-        <p>הסיכום והסינון לפי {basisLabel}. ברשימה מופיעים תאריך העסקה והחודש שאליו שויכה ההכנסה.</p>
+        <p>{basis === 'posted'
+          ? 'כל הכנסה מוצגת בחודש שבו נרשמה התנועה המקורית, גם אם שויכה לחודש אחר בתקציב.'
+          : `הסיכום לפי ${basisLabel} כמו בסקירה. משכורת מסוף החודש עשויה להשתייך לתקציב החודש הבא. כדי לבדוק מתי נכנסה בפועל, בחרו לפי תאריך ההפקדה.`}</p>
       </>}
       {!sessionId ? (
         <EmptyState icon="💰" title="אין נתונים להצגה" text="טענו עסקאות כדי לעקוב אחרי ההכנסות" />
@@ -142,9 +161,9 @@ function IncomeView({basis,setBasis}: {basis:IncomeBasis; setBasis:(basis:Income
           </div>
           <section className="income-filters glass-card" aria-label="סינון הכנסות">
             {[
-              { label: 'חודש', all: 'כל החודשים', values: facets.months, value: month, onChange: setMonth },
+              { label: 'חודש', all: 'כל החודשים', values: month && !facets.months.includes(month) ? [month, ...facets.months] : facets.months, value: month, onChange: setMonth },
               { label: 'מקור', all: 'כל המקורות', values: facets.sources, value: source, onChange: setSource },
-              { label: 'קטגוריה', all: 'כל הקטגוריות', values: facets.categories, value: category, onChange: setCategory },
+              { label: 'קטגוריה', all: 'כל הקטגוריות', values: category && !facets.categories.includes(category) ? [category, ...facets.categories] : facets.categories, value: category, onChange: setCategory },
             ].map(filter => (
               <label key={filter.label}>
                 <span>{filter.label}</span>
@@ -196,7 +215,7 @@ function IncomeView({basis,setBasis}: {basis:IncomeBasis; setBasis:(basis:Income
                 {visible.length === 0 ? (
                   <EmptyState
                     icon="🔎"
-                    title={search ? `אין הכנסות שמתאימות ל״${search}״` : 'אין הכנסות להצגה'}
+                    title={search ? `אין הכנסות שמתאימות ל״${search}״` : category === 'משכורת' ? 'לא נמצאו משכורות בסינון הזה' : 'אין הכנסות להצגה'}
                     text={search ? 'הגרפים למעלה מציגים את כל ההכנסות בסינון הנוכחי, בלי החיפוש. נקו את החיפוש כדי לראות את הרשימה.' : 'נסו לשנות את הסינון'}
                   />
                 ) : (

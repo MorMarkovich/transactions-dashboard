@@ -2322,7 +2322,7 @@ def get_income_analysis(
     month: Optional[str] = None,
     source: Optional[str] = None,
     category: Optional[str] = None,
-    date_type: Literal["transaction", "billing"] = "transaction",
+    date_type: Literal["transaction", "billing", "posted"] = "transaction",
 ):
     """Group income on the dashboard's date basis, preserving posting dates."""
     if sessionId not in sessions:
@@ -2333,7 +2333,10 @@ def get_income_analysis(
     empty = {"transactions": [], "total": 0, "count": 0, "average": 0, "months": [], "sources": [], "categories": []}
     if income.empty:
         return empty
-    income['_month'] = _month_series(income, date_type).astype(str)
+    # Posting view follows the original date, including for a month-end
+    # salary attributed to the next budget month in both dashboard modes.
+    income['_month'] = (income['תאריך'].dt.strftime('%m/%Y') if date_type == 'posted'
+                        else _month_series(income, date_type)).astype(str)
     if month:
         income = income[income['_month'] == month]
     if source:
