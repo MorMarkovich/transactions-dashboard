@@ -4,6 +4,7 @@
 import axios from 'axios';
 import type { AxiosResponse, InternalAxiosRequestConfig } from 'axios';
 import { supabase } from '../lib/supabase';
+import { validOverview } from '../utils/monthComparison';
 import type {
   TransactionResponse,
   SimilarTransaction,
@@ -92,6 +93,16 @@ function withSignal(p: Promise<AxiosResponse>, config: InternalAxiosRequestConfi
 function authCacheKey(config: InternalAxiosRequestConfig): string {
   const header = config.headers?.Authorization;
   return typeof header === 'string' && header ? `a|${header}` : 'n';
+}
+
+// A 200 can still contain data for the wrong month or a malformed body.
+// Evict only that response, so an immediate retry reaches the server without
+// flushing unrelated widgets or deleting a newer request with the same URL.
+function rejectWidgetResponse(response: AxiosResponse): never {
+  const { config } = response;
+  const key = `${authCacheKey(config)}|${axios.getUri(config)}`;
+  if (responseCache.get(key)?.res.request === response.request) responseCache.delete(key);
+  throw new Error('הנתונים שהתקבלו אינם תואמים לבקשה.');
 }
 
 function sweepExpired() {
@@ -185,11 +196,16 @@ api.interceptors.response.use(undefined, async (error) => {
 export const transactionsApi = {
   getCardStatements: async (sessionId: string, signal?: AbortSignal): Promise<CardStatements> => {
     const response = await api.get<CardStatements>('/api/card-statements', { params: { sessionId }, signal })
+    if (!Array.isArray(response.data?.cycles) || !response.data.cycles.every(c =>
+      typeof c?.billing_date === 'string' && typeof c.owner === 'string' && typeof c.issuer === 'string'
+      && Number.isSafeInteger(c.charges_cents) && Number.isSafeInteger(c.credits_cents)
+      && Array.isArray(c.rows))) rejectWidgetResponse(response);
     return response.data
   },
 
   getOwners: async (sessionId: string, signal?: AbortSignal): Promise<string[]> => {
     const response = await api.get<string[]>('/api/owners', { params: { sessionId }, signal });
+    if (!Array.isArray(response.data) || !response.data.every(name => typeof name === 'string')) rejectWidgetResponse(response);
     return response.data;
   },
 
@@ -432,6 +448,8 @@ export const transactionsApi = {
     const response = await api.get<TransactionResponse>(`/api/transactions?${params.toString()}`, {
       signal,
     });
+    if (!Array.isArray(response.data?.transactions) || !response.data.transactions.every(tx =>
+      Number.isFinite(tx?.סכום) && (tx.תיאור == null || typeof tx.תיאור === 'string' || Number.isFinite(tx.תיאור)))) rejectWidgetResponse(response);
     return response.data;
   },
 
@@ -548,6 +566,9 @@ export const transactionsApi = {
       signal,
       params: sessionId ? { sessionId } : undefined,
     });
+    if (!Array.isArray(response.data?.categories) || !response.data.categories.every(c => typeof c?.name === 'string')
+        || !response.data.subcategories || !Object.values(response.data.subcategories).every(list =>
+          Array.isArray(list) && list.every(item => typeof item?.name === 'string'))) rejectWidgetResponse(response);
     return response.data;
   },
 
@@ -733,6 +754,10 @@ export const transactionsApi = {
       params: { sessionId },
       signal,
     });
+    if (!Array.isArray(response.data?.sources) || !Number.isFinite(response.data.total)
+        || !response.data.sources.every(row => typeof row?.name === 'string' && Number.isFinite(row.value))) {
+      rejectWidgetResponse(response);
+    }
     return response.data;
   },
 
@@ -744,6 +769,11 @@ export const transactionsApi = {
       params: { sessionId, date_type: dateType, ...(includeIncome && { include_income: true }) },
       signal,
     });
+    const months = response.data?.months;
+    if (!Array.isArray(months) || !months.every(row =>
+      /^(0[1-9]|1[0-2])\/\d{4}$/.test(row?.month) && Number.isFinite(row.amount)
+      && (row.income == null || Number.isFinite(row.income)))
+      || new Set(months.map(row => row.month)).size !== months.length) rejectWidgetResponse(response);
     return response.data;
   },
 
@@ -824,6 +854,9 @@ export const transactionsApi = {
       params: { sessionId },
       signal,
     });
+    if (!Array.isArray(response.data?.monthly_data) || !Number.isFinite(response.data.forecast_amount)
+        || !Number.isFinite(response.data.avg_monthly)
+        || !response.data.monthly_data.every(row => Number.isFinite(row?.amount))) rejectWidgetResponse(response);
     return response.data;
   },
 
@@ -835,6 +868,8 @@ export const transactionsApi = {
       params: { sessionId },
       signal,
     });
+    if (!Number.isFinite(response.data?.change_pct) || ![response.data.this_week, response.data.last_week].every(week =>
+      Number.isFinite(week?.total) && Number.isFinite(week?.count))) rejectWidgetResponse(response);
     return response.data;
   },
 
@@ -846,6 +881,9 @@ export const transactionsApi = {
       params: { sessionId },
       signal,
     });
+    if (!Array.isArray(response.data?.daily_data) || !Number.isFinite(response.data.daily_avg)
+        || !Number.isFinite(response.data.rolling_7day) || !Number.isFinite(response.data.rolling_30day)
+        || !response.data.daily_data.every(row => Number.isFinite(row?.amount))) rejectWidgetResponse(response);
     return response.data;
   },
 
@@ -879,6 +917,7 @@ export const transactionsApi = {
       params: { sessionId, month, ...(dateType && { date_type: dateType }) },
       signal,
     });
+    if (!validOverview(response.data, month)) rejectWidgetResponse(response);
     return response.data;
   },
 
@@ -919,6 +958,9 @@ export const transactionsApi = {
       params,
       signal,
     });
+    if (!Array.isArray(response.data?.categories) || !Number.isFinite(response.data.total)
+        || !response.data.categories.every(c => typeof c?.name === 'string' && Number.isFinite(c.total)
+          && Number.isFinite(c.count) && Array.isArray(c.sparkline))) rejectWidgetResponse(response);
     return response.data;
   },
 

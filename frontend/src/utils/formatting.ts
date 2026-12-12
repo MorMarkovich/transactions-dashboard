@@ -3,6 +3,10 @@
  */
 
 const numberFormatter = new Intl.NumberFormat('he-IL')
+const shekelAmount = new Intl.NumberFormat('en-US', {
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+})
 
 /**
  * Wrap a formatted amount in Unicode bidi isolates (LRI…PDI) so the whole
@@ -16,18 +20,12 @@ export function ltrIsolate(text: string): string {
 
 /**
  * Format a number as Israeli Shekel currency (e.g. ₪1,234.56).
- * Always places ₪ first; a sign sits between the symbol and the digits
- * (₪-1,234.56), and the result is bidi-isolated so the token renders
- * left-to-right in both RTL and LTR containers.
- * Pass explicitPlus to show ₪+ on positive amounts (e.g. net balance).
+ * The optional sign precedes the shekel symbol. Isolate the whole amount
+ * so that the sign stays attached in both RTL and LTR containers.
  */
 export function formatCurrency(amount: number, explicitPlus = false): string {
   if (amount === 0) return ltrIsolate('₪0')
-  const abs = Math.abs(amount)
-  const formatted = abs.toLocaleString('en-US', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })
+  const formatted = shekelAmount.format(Math.abs(amount))
   const sign = amount < 0 ? '-' : explicitPlus ? '+' : ''
   return ltrIsolate(`${sign}₪${formatted}`)
 }

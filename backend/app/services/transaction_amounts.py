@@ -38,7 +38,15 @@ def salary_income_mask(df: pd.DataFrame) -> pd.Series:
     """Clearly labeled incoming payroll, never a debit or a merchant refund."""
     if 'סכום' not in df or 'תיאור' not in df:
         return pd.Series(False, index=df.index)
-    return df['סכום'].gt(0) & salary_description_mask(df['תיאור'])
+    # Most imported rows are purchases. Run the text match only for credits,
+    # assigning positionally so filtered frames keep their original index.
+    credits = df['סכום'].gt(0)
+    if credits.hasnans:
+        # Preserve nullable boolean semantics for incomplete legacy imports.
+        return credits & salary_description_mask(df['תיאור'])
+    if credits.any():
+        credits.loc[credits] = salary_description_mask(df.loc[credits, 'תיאור']).to_numpy()
+    return credits
 
 
 def non_refund_credit_mask(descriptions: pd.Series) -> pd.Series:

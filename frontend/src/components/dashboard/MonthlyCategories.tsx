@@ -11,14 +11,16 @@ interface Props {
   overview: MonthOverviewData | null
   loading: boolean
   failed: boolean
+  partial?: boolean
   onRetry: () => void
   onCategory: (name: string, month: string) => void
 }
 
-export default function MonthlyCategories({ month, overview, loading, failed, onRetry, onCategory }: Props) {
+export default function MonthlyCategories({ month, overview, loading, failed, partial: partialSeries, onRetry, onCategory }: Props) {
   const [expanded, setExpanded] = useState(false)
   const categories = (overview?.categories ?? []).filter(item => item.expenses !== 0).sort((a, b) => b.expenses - a.expenses)
-  const partial = overview?.spending_partial === true || (overview?.settlements?.unresolved_cents ?? 0) > 0
+  const partial = partialSeries || overview?.spending_partial === true || Boolean(overview?.breakdown?.possible_debit_repeats)
+    || (overview?.settlements?.unresolved_cents ?? 0) > 0
   const shown = expanded ? categories : categories.slice(0, 5)
   const total = categories.reduce((sum, item) => sum + Math.max(item.expenses, 0), 0)
 

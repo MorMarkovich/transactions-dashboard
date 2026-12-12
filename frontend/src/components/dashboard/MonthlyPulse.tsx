@@ -5,7 +5,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { ArrowDownLeft, ArrowLeft, ArrowUpRight, Bookmark, ChevronDown, Trash2, Landmark } from 'lucide-react'
 import type { MonthOverviewData, RawMonthlyData, CardCycle } from '../../services/types'
 import { transactionsApi } from '../../services/api'
-import { previousMonth, spendingChange, categoryChanges, formatMonthLabel, isOpenMonth } from '../../utils/monthComparison'
+import { previousMonth, spendingChange, categoryChanges, formatMonthLabel, isOpenMonth, validOverview } from '../../utils/monthComparison'
 import { formatCurrency } from '../../utils/formatting'
 import SpendingPace from './SpendingPace'
 
@@ -20,6 +20,7 @@ interface View {
 interface Props {
   userId: string
   sessionId: string
+  scopedSessionId?: string | null
   month: string | null
   overview: MonthOverviewData | null
   loading: boolean
@@ -107,25 +108,35 @@ interface ComparisonResult {
   data: MonthOverviewData | null
 }
 
-function validOverview(data: MonthOverviewData | null | undefined, month: string | null): data is MonthOverviewData {
-  return !!data && data.month === month && Number.isFinite(data.total_expenses)
-    && Number.isFinite(data.total_income) && Number.isFinite(data.transaction_count) && Array.isArray(data.categories)
-}
-
 export default function MonthlyPulse(props: Props) {
-  const { sessionId, month, overview, loading, dateType, owner, category, subcategories, refreshKey } = props
+  const { sessionId, scopedSessionId, month, overview, dateType, owner, category, subcategories, refreshKey } = props
+  const waiting = scopedSessionId === null
+  const loading = waiting || props.loading
+  const months = waiting ? [] : props.months
   const priorMonth = month ? previousMonth(month) : null
   const [retry, setRetry] = useState(0)
   const [result, setResult] = useState<ComparisonResult | null>(null)
   const [expandedFor, setExpandedFor] = useState<string | null>(null)
-  const comparisonKey = JSON.stringify([props.userId, sessionId, priorMonth, dateType, owner, category, subcategories, refreshKey, props.calendarDay, retry])
+  const comparisonKey = JSON.stringify([props.userId, sessionId, scopedSessionId, priorMonth, dateType, owner, category, subcategories, refreshKey, props.calendarDay, retry])
+
+  const current = !loading && validOverview(overview, month) ? overview : null
+  const selectedItem = months?.find(item => item.month === month)
+  const priorItem = months?.find(item => item.month === priorMonth)
+  // Both totals are already available in the scoped series before the monthly
+  // breakdown arrives. Never infer a balance, transaction count or breakdown.
+  const preview = loading && Number.isFinite(selectedItem?.amount) && Number.isFinite(selectedItem?.income)
+    ? selectedItem : null
+  const repeatedDebits = Boolean(current?.breakdown?.possible_debit_repeats || selectedItem?.possible_debit_repeats)
+  const currentPartial = repeatedDebits || selectedItem?.spending_partial === true || current?.spending_partial === true || (current?.settlements?.unresolved_cents ?? 0) > 0
+  const canCompare = !waiting && !!priorMonth && !currentPartial && !priorItem?.spending_partial
+    && !priorItem?.possible_debit_repeats && (!months || !!priorItem)
 
   useEffect(() => {
-    if (!priorMonth) return
+    if (!canCompare || !priorMonth) return
     const controller = new AbortController()
     const load = async () => {
       try {
-        const sid = await transactionsApi.scopeSession(sessionId, owner, controller.signal, category, subcategories)
+        const sid = scopedSessionId ?? await transactionsApi.scopeSession(sessionId, owner, controller.signal, category, subcategories)
         if (controller.signal.aborted) return
         const data = await transactionsApi.getMonthOverview(sid, priorMonth, dateType, controller.signal)
         if (!controller.signal.aborted) setResult({ key: comparisonKey, data })
@@ -135,16 +146,12 @@ export default function MonthlyPulse(props: Props) {
     }
     void load()
     return () => controller.abort()
-  }, [category, comparisonKey, dateType, owner, priorMonth, sessionId, subcategories])
+  }, [canCompare, category, comparisonKey, dateType, owner, priorMonth, scopedSessionId, sessionId, subcategories])
 
-  const current = !loading && validOverview(overview, month) ? overview : null
-  const comparison = result?.key === comparisonKey ? result : null
+  const comparison = canCompare && result?.key === comparisonKey ? result : null
+  const comparisonLoading = canCompare && !comparison
   const previous = validOverview(comparison?.data, priorMonth) ? comparison.data : null
-  const selectedItem = props.months?.find(item => item.month === month)
-  const priorItem = props.months?.find(item => item.month === priorMonth)
   const hasPrevious = previous && (previous.transaction_count > 0 || previous.total_income > 0)
-  const repeatedDebits = Boolean(current?.breakdown?.possible_debit_repeats || selectedItem?.possible_debit_repeats)
-  const currentPartial = repeatedDebits || selectedItem?.spending_partial === true || current?.spending_partial === true || (current?.settlements?.unresolved_cents ?? 0) > 0
   const priorPartial = Boolean(previous?.breakdown?.possible_debit_repeats || priorItem?.possible_debit_repeats || priorItem?.spending_partial)
     || previous?.spending_partial === true || (previous?.settlements?.unresolved_cents ?? 0) > 0
   const comparisonPartial = currentPartial || priorPartial
@@ -168,9 +175,9 @@ export default function MonthlyPulse(props: Props) {
 
   const periodComparison = (
     <div className="finance-period-comparison">
-      {!month || (!current && !loading) ? <p className="finance-muted">נתוני החודש אינם זמינים.</p>
+      {!loading && (!month || !current) ? <p className="finance-muted">נתוני החודש אינם זמינים.</p>
             : comparisonPartial ? <p className="finance-muted">ההשוואה לא מוצגת כי אחד מסיכומי ההוצאות דורש בדיקה.</p>
-            : loading || (priorMonth && !comparison) ? <p className="finance-muted">טוען השוואה…</p>
+            : loading || comparisonLoading ? <p className="finance-muted">טוען השוואה…</p>
               : comparison && !previous ? (
                 <div className="finance-retry"><p>ההשוואה אינה זמינה כרגע</p><button type="button" className="finance-action" onClick={() => setRetry(value => value + 1)}>נסו שוב</button></div>
               ) : !change ? <p className="finance-muted">אין עסקאות בחודש הקודם להשוואה</p>
@@ -184,9 +191,9 @@ export default function MonthlyPulse(props: Props) {
                       {change.percent !== null && change.amount !== 0 && <bdi dir="ltr" className="finance-percent">{Math.abs(change.percent).toLocaleString('he-IL', { maximumFractionDigits: 1 })}%</bdi>}
                     </div>
                     {currentIsOpen && <p className="finance-muted">כולל את כל העסקאות שנקלטו לכל חודש, לפי התאריכים שלהן.</p>}
-                    {shownChanges.length > 0 && <ul className="finance-movers">
+                    {month && shownChanges.length > 0 && <ul className="finance-movers">
                       {shownChanges.map(item => (
-                        <li key={item.name}><button type="button" onClick={() => props.onCategory(item.name, item.now > 0 ? month : priorMonth ?? month)}>
+                        <li key={item.name}><button type="button" onClick={() => props.onCategory(item.name, item.now !== 0 ? month : priorMonth ?? month)}>
                           <span>{item.name}</span>
                           <bdi dir="ltr" className={item.amount > 0 ? 'amount-negative' : 'amount-positive'}>{formatCurrency(item.amount, true)}</bdi>
                           <ArrowLeft size={14} aria-hidden="true" />
@@ -215,14 +222,14 @@ export default function MonthlyPulse(props: Props) {
 
             </div>
             <div className="finance-spending">
-              <strong className="finance-main-amount">{displayAmount(current?.total_expenses)}</strong>
-              <span>{current ? `${current.transaction_count.toLocaleString('he-IL')} עסקאות הוצאה` : loading ? 'מעדכנים את הסיכום' : 'אין נתונים לתצוגה'}</span>
+              <strong className="finance-main-amount">{displayAmount(current?.total_expenses ?? preview?.amount)}</strong>
+              <span>{current ? `${current.transaction_count.toLocaleString('he-IL')} עסקאות הוצאה` : preview ? 'טוענים את פירוט החודש' : loading ? 'מעדכנים את הסיכום' : 'אין נתונים לתצוגה'}</span>
             </div>
           </div>
           <div className="finance-kpis">
             <div className="finance-kpi finance-income">
               <span><ArrowDownLeft size={16} aria-hidden="true" /> הכנסות שנקלטו</span>
-              <strong>{displayAmount(current?.total_income)}</strong>
+              <strong>{displayAmount(current?.total_income ?? preview?.income)}</strong>
             </div>
             <div className="finance-kpi finance-net">
               <span><ArrowUpRight size={16} aria-hidden="true" /> הכנסות פחות הוצאות</span>
@@ -230,8 +237,8 @@ export default function MonthlyPulse(props: Props) {
             </div>
           </div>
           </div>
-          {props.months && props.onSelect && <MonthlyActivity
-            months={props.months.map(item => item.month === month && current ? {
+          {months && props.onSelect && <MonthlyActivity
+            months={months.map(item => item.month === month && current ? {
               ...item,
               amount: current.total_expenses,
               income: current.total_income,
@@ -274,18 +281,18 @@ export default function MonthlyPulse(props: Props) {
             ? 'חיוב אשראי שכבר נספר בפירוט לא מתווסף שוב. הסכומים מבוססים על מה שנקלט בפנקס.'
             : 'אין תנועות עו״ש מזוהות בסינון הזה. אין בכך אישור שלא היו חיובים בבנק.'}</p>}
             {incomeUsed !== null && <p aria-label="הוצאות ביחס להכנסות" className="calculation-note">הוצאות ביחס להכנסות · <bdi dir="ltr">{incomeUsed.toLocaleString('he-IL', { style: 'percent', maximumFractionDigits: 1 })}</bdi></p>}
-            <button className="finance-text-action" type="button" disabled={!month} onClick={props.onTransactions}>עסקאות החודש וייצוא <ArrowLeft size={16}/></button>
+            <button className="finance-text-action" type="button" disabled={waiting || !month} onClick={props.onTransactions}>עסקאות החודש וייצוא <ArrowLeft size={16}/></button>
             </section>
           </details>
         </section>
-        {props.onCards && !category && !subcategories.length && dateType === 'billing' && <Wallet key={JSON.stringify([sessionId,refreshKey,owner,month])} sessionId={sessionId} owner={owner} month={month} onOpen={props.onCards}/>}
+        {props.onCards && !category && !subcategories.length && dateType === 'billing' && <Wallet key={JSON.stringify([props.userId,sessionId,refreshKey])} scopeLoading={waiting} sessionId={sessionId} owner={owner} month={month} onOpen={props.onCards}/>}
       </div>
       <div className="finance-details">
-        <div className="finance-panel finance-comparison" aria-busy={Boolean(priorMonth && (!comparison || loading))}>
+        <div className="finance-panel finance-comparison" aria-busy={Boolean(comparisonLoading || loading)}>
           {hasPace && pace && month ? (
             <>
               <SpendingPace key={JSON.stringify([month, dateType, owner, category, subcategories, sessionId])} month={month}
-                dateType={dateType} current={pace} priorMonth={priorMonth} previous={previousPace} comparisonLoading={!comparison}
+                dateType={dateType} current={pace} priorMonth={priorMonth} previous={previousPace} comparisonLoading={comparisonLoading}
                 onRetry={comparison && !previous ? () => setRetry(value => value + 1) : undefined} />
               <details className="finance-period-changes">
                 <summary>מה השתנה בין סיכומי החודשים? <ChevronDown size={16} aria-hidden="true" /></summary>

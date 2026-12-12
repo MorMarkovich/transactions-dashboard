@@ -10,8 +10,7 @@ import MonthlyCategories from '../components/dashboard/MonthlyCategories'
 import './DashboardOverview.css'
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { createSearchParams, useSearchParams, useNavigate } from 'react-router-dom'
-import { useAppNotifications } from '../context/NotificationContext'
-import { motion } from 'framer-motion'
+import { useDashboardWidget } from '../hooks/useDashboardWidget'
 import {
   RefreshCw,
   TrendingUp,
@@ -56,13 +55,7 @@ import { scoped, LAST_SESSION_BASE } from '../lib/userStorage'
 import { canUseBankSync } from '../lib/bankSyncAccess'
 import { useDashboardFilters } from '../context/FilterContext'
 import type {
-  MetricsData,
-  IncomeSourcesData,
   RawMonthlyData,
-  WeeklySummaryData,
-  ForecastData,
-  SpendingVelocityData,
-  AnomalyItem,
   MonthOverviewData,
   CategorySnapshotData,
   CategoryCatalog,
@@ -80,18 +73,15 @@ export default function Dashboard() {
   const navigate = useNavigate()
   const sessionId = searchParams.get('session_id')
   const { category, subcategories, setCategory, setSubcategories, clearFilters, owner: selectedOwner, setOwner: setSelectedOwner } = useDashboardFilters()
-  const { setNotifications } = useAppNotifications()
   const { user } = useAuth()
   const bankSyncEnabled = canUseBankSync(user?.email)
 
   // ── Data state ────────────────────────────────────────────────────
-  const [metrics, setMetrics] = useState<MetricsData | null>(null)
-  const [incomeSources, setIncomeSources] = useState<IncomeSourcesData | null>(null)
   const [monthlyData, setMonthlyData] = useState<RawMonthlyData | null>(null)
-  const [weeklySummary, setWeeklySummary] = useState<WeeklySummaryData | null>(null)
-  const [forecast, setForecast] = useState<ForecastData | null>(null)
-  const [velocity, setVelocity] = useState<SpendingVelocityData | null>(null)
-  const [anomalies, setAnomalies] = useState<AnomalyItem[]>([])
+  const [snapshotOpen, setSnapshotOpen] = useState(false)
+  const [forecastOpen, setForecastOpen] = useState(false)
+  const [sourcesRetry, setSourcesRetry] = useState(0)
+  const [analyticsRetry, setAnalyticsRetry] = useState(0)
   const [monthOverview, setMonthOverview] = useState<MonthOverviewData | null>(null)
   const [snapshotResult, setSnapshotResult] = useState<{ key: string, data: CategorySnapshotData | null } | null>(null)
   const [categoryCatalog, setCategoryCatalog] = useState<CategoryCatalog | null>(null)
@@ -147,6 +137,8 @@ export default function Dashboard() {
   // Per-person filter: list of owners in the data + the currently selected one
   // (null = everyone). The selection re-scopes every chart/metric below.
   const [owners, setOwners] = useState<string[]>([])
+  const [ownerError, setOwnerError] = useState(false)
+  const [ownersRetry, setOwnersRetry] = useState(0)
 
   // Persist the view state for the rest of the browser session.
   useEffect(() => {
@@ -156,7 +148,7 @@ export default function Dashboard() {
     sessionStorage.setItem('dash-date-type', dateType)
   }, [dateType])
   const [loadedOverview, setLoadedOverview] = useState<string | null>(null)
-  const [monthOverviewError, setMonthOverviewError] = useState(false)
+  const [monthOverviewError, setMonthOverviewError] = useState<'expired' | 'failed' | null>(null)
   const [overviewRetry, setOverviewRetry] = useState(0)
   const [calendarDay, setCalendarDay] = useState(() => israelDay.format(new Date()))
   useEffect(() => {
@@ -180,11 +172,13 @@ export default function Dashboard() {
   // Bumping this forces every data-fetch effect to re-run; used after a
   // manual category override so all widgets reflect the new classification.
   const [refreshKey, setRefreshKey] = useState(0)
-  const scopeKey = JSON.stringify([user?.id, sessionId, dateType, selectedOwner, category, subcategories, refreshKey])
-  const overviewKey = JSON.stringify([scopeKey, selectedMonth, overviewRetry, calendarDay])
-  const [loadedScope, setLoadedScope] = useState<string | null>(null)
-  const scopeLoading = loadedScope !== scopeKey
-  const monthOverviewLoading = Boolean(selectedMonth && (scopeLoading || loadedOverview !== overviewKey))
+  const scopeKey = JSON.stringify([user?.id, sessionId, dateType, selectedOwner, category, subcategories, refreshKey, calendarDay])
+  const periodKey = JSON.stringify([scopeKey, selectedMonth])
+  const overviewKey = JSON.stringify([periodKey, overviewRetry])
+  const [loadedScope, setLoadedScope] = useState<{ key: string, sid: string } | null>(null)
+  const scopedSessionId = loadedScope?.key === scopeKey ? loadedScope.sid : null
+  const scopeLoading = !scopedSessionId
+  const monthOverviewLoading = scopeLoading || Boolean(selectedMonth && loadedOverview !== overviewKey)
   const activeOverview = !selectedMonth || monthOverviewLoading ? null : monthOverview
 
   // The AI fallback runs in the background after restore (see Layout);
@@ -209,8 +203,11 @@ export default function Dashboard() {
   const [snapshotExcluded, setSnapshotExcluded] = useState<Set<string>>(new Set())
   const [snapshotMinAmount, setSnapshotMinAmount] = useState('')
   const [snapshotMaxAmount, setSnapshotMaxAmount] = useState('')
-  const [snapshotMonthFrom, setSnapshotMonthFrom] = useState('')
-  const [snapshotMonthTo, setSnapshotMonthTo] = useState('')
+  const [snapshotRange, setSnapshotRange] = useState<{ month: string | null, from: string, to: string } | null>(null)
+  // Resolve both bounds in the same render as the new month. An effect that
+  // copies them afterwards issues a request for the outgoing range first.
+  const snapshotMonthFrom = snapshotRange?.month === selectedMonth ? snapshotRange.from : selectedMonth ?? ''
+  const snapshotMonthTo = snapshotRange?.month === selectedMonth ? snapshotRange.to : selectedMonth ?? ''
   const [snapshotSelectedCats, setSnapshotSelectedCats] = useState<Set<string> | null>(null)
   const [snapshotShowAdvanced, setSnapshotShowAdvanced] = useState(false)
   const [editingCategoryName, setEditingCategoryName] = useState<string | null>(null)
@@ -425,39 +422,22 @@ export default function Dashboard() {
     [sessionId, user, drawerOpen, drawerCategory, drawerMonth, loadDrawerTransactions],
   )
 
-  // ── Push notifications to header notification center ──
-  useEffect(() => {
-    if (!metrics) return
-    const items: { id: string; type: 'anomaly' | 'upload' | 'insight'; title: string; message: string; time: string; read: boolean }[] = []
-    const now = new Date().toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' })
-
-    for (const a of anomalies) {
-      items.push({ id: `anomaly-${a.date}-${a.description}`, type: 'anomaly', title: 'עסקה חריגה', message: `${a.description}`, time: now, read: false })
-    }
-    if (forecast && forecast.trend_direction === 'up') {
-      items.push({ id: 'forecast-up', type: 'insight', title: 'תחזית הוצאות', message: 'מגמת עלייה בהוצאות', time: now, read: false })
-    }
-    if (metrics.total_income > 0 && metrics.total_expenses > metrics.total_income) {
-      items.push({ id: 'expenses-exceed-income', type: 'insight', title: 'הוצאות עולות על הכנסות', message: `הוצאות ${formatCurrency(metrics.total_expenses)} גבוהות מהכנסות ${formatCurrency(metrics.total_income)}`, time: now, read: false })
-    }
-    setNotifications(items)
-  }, [metrics, anomalies, forecast, setNotifications])
-
   // ── Load the list of people (owners) for the per-person filter ──
   useEffect(() => {
     if (!sessionId) { setOwners([]); return }
     const controller = new AbortController()
+    setOwnerError(false)
     transactionsApi.getOwners(sessionId, controller.signal)
-      .then(setOwners)
-      .catch(() => setOwners([]))
+      .then(data => { if (!controller.signal.aborted) setOwners(data) })
+      .catch(() => { if (!controller.signal.aborted) { setOwners([]); setOwnerError(true) } })
     return () => controller.abort()
-  }, [sessionId, refreshKey])
+  }, [sessionId, refreshKey, ownersRetry])
 
   // Rebuild a lost backend session from the latest Supabase snapshot. Returns
   // true (and navigates to the fresh session) when it recovers. Guarded so a
   // genuinely broken backend can't cause an endless restore loop.
   const recoveryAttempts = useRef(0)
-  const tryRecoverSession = useCallback(async (): Promise<boolean> => {
+  const tryRecoverSession = useCallback(async (signal?: AbortSignal): Promise<boolean> => {
     if (!user || recoveryAttempts.current >= 2) return false
     recoveryAttempts.current += 1
     try {
@@ -468,10 +448,10 @@ export default function Dashboard() {
         supabaseApi.getUserCategories(user.id).catch(() => []),
         supabaseApi.getTransactionNotes(user.id).catch(() => []),
       ])
-      if (!transactions || transactions.length === 0) return false
+      if (signal?.aborted || !transactions || transactions.length === 0) return false
       const restored = await transactionsApi.restoreSession(
         transactions as unknown[], rules, overrides, customCats.map((c) => c.name), notes)
-      if (restored.success && restored.session_id) {
+      if (!signal?.aborted && restored.success && restored.session_id) {
         navigate(`/?session_id=${restored.session_id}`, { replace: true })
         return true
       }
@@ -491,7 +471,7 @@ export default function Dashboard() {
     if (drawerOpen && drawerCategory) void loadDrawerTransactions(drawerCategory, false, drawerMonth)
   }, [sessionId, drawerOpen, drawerCategory, drawerMonth, loadDrawerTransactions])
 
-  // ── Fetch all data ─────────────────────────────────────────────────
+  // ── Resolve one filtered session for the whole dashboard ─────────────────────────────────────────────────
   useEffect(() => {
     if (!sessionId) return
     const controller = new AbortController()
@@ -499,60 +479,27 @@ export default function Dashboard() {
 
     const fetchData = async () => {
       setError(null)
-      setWeeklySummary(null)
-      setForecast(null)
-      setVelocity(null)
-      setAnomalies([])
-      setIncomeSources(null)
 
       try {
-        // Re-scope to the selected person; reads use sid, edits use sessionId.
+        // The layout validates the account. Only the calendar gates the widgets.
         const sid = await transactionsApi.scopeSession(sessionId, selectedOwner, signal, category, subcategories)
-        const [nextMetrics, monthly] = await Promise.all([
-          transactionsApi.getMetrics(sid, signal),
-          transactionsApi.getMonthlyChartV2(sid, dateType, signal, true),
-        ])
         if (signal.aborted) return
-
-        setMetrics(nextMetrics)
-        const seen = new Set<string>()
-        const months = monthly.months.filter(({ month }) => {
-          if (!/^(0[1-9]|1[0-2])\/\d{4}$/.test(month) || seen.has(month)) return false
-          seen.add(month)
-          return true
-        })
-        setMonthlyData({ ...monthly, months })
-        setLoadedScope(scopeKey)
+        const monthly = await transactionsApi.getMonthlyChartV2(sid, dateType, signal, true)
+        if (signal.aborted) return
+        setMonthlyData(monthly)
+        setLoadedScope({ key: scopeKey, sid })
         const requested = preferredMonth.current
-        const next = defaultMonth([...seen], requested)
+        const next = defaultMonth(monthly.months.map(row => row.month), requested)
         setMissingMonth(requested && next && requested !== next ? requested : null)
         setMonth(next)
         preferredMonth.current ??= next
         recoveryAttempts.current = 0
-
-        // Secondary analytics cannot delay or block the monthly overview.
-        void Promise.all([
-          transactionsApi.getWeeklySummary(sid, signal).catch(() => null),
-          transactionsApi.getForecast(sid, signal).catch(() => null),
-          transactionsApi.getSpendingVelocity(sid, signal).catch(() => null),
-          transactionsApi.getAnomalies(sid, signal).catch(() => null),
-          transactionsApi.getIncomeSources(sid, signal).catch(() => null),
-        ]).then(([weekly, nextForecast, nextVelocity, nextAnomalies, sources]) => {
-          if (signal.aborted) return
-          setWeeklySummary(weekly)
-          setForecast(nextForecast)
-          setVelocity(nextVelocity)
-          setAnomalies(nextAnomalies?.anomalies ?? [])
-          setIncomeSources(sources)
-        })
       } catch (err: unknown) {
         if (signal.aborted) return
-        if ((err instanceof DOMException && err.name === 'AbortError') || (err as { name?: string })?.name === 'CanceledError') return
-        if (typeof err === 'object' && err !== null && 'name' in err && (err as { name: string }).name === 'CanceledError') return
         // Stale in-memory session (e.g. backend cold-start on Render's free
         // tier) → rebuild it from Supabase and retry, instead of erroring.
         const status = (err as { response?: { status?: number } })?.response?.status
-        if (status === 404 && (await tryRecoverSession())) return
+        if (status === 404 && (await tryRecoverSession(signal))) return
         if (!signal.aborted) setError('לא ניתן לטעון את הסקירה כרגע.')
       }
     }
@@ -563,19 +510,20 @@ export default function Dashboard() {
 
   // ── Fetch month overview when selectedMonth changes ────────────────
   useEffect(() => {
-    if (!sessionId || !selectedMonth || loadedScope !== scopeKey) return
+    if (!scopedSessionId || !selectedMonth) return
     const controller = new AbortController()
 
     const fetchOverview = async () => {
       setLoadedOverview(null)
       setMonthOverview(null)
-      setMonthOverviewError(false)
+      setMonthOverviewError(null)
       try {
-        const sid = await transactionsApi.scopeSession(sessionId, selectedOwner, controller.signal, category, subcategories)
-        const data = await transactionsApi.getMonthOverview(sid, selectedMonth, dateType, controller.signal)
+        const data = await transactionsApi.getMonthOverview(scopedSessionId, selectedMonth, dateType, controller.signal)
         if (!controller.signal.aborted) setMonthOverview(data)
-      } catch {
-        if (!controller.signal.aborted) setMonthOverviewError(true)
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          setMonthOverviewError((err as { response?: { status?: number } })?.response?.status === 404 ? 'expired' : 'failed')
+        }
       } finally {
         if (!controller.signal.aborted) setLoadedOverview(overviewKey)
       }
@@ -583,42 +531,44 @@ export default function Dashboard() {
 
     fetchOverview()
     return () => controller.abort()
-  }, [sessionId, selectedMonth, dateType, refreshKey, selectedOwner, category, subcategories, overviewKey, loadedScope, scopeKey])
+  }, [scopedSessionId, selectedMonth, dateType, overviewKey])
 
   // ── Derived data ───────────────────────────────────────────────────
   const availableMonths = useMemo(() => [...(monthlyData?.months ?? [])].reverse(), [monthlyData])
 
   const selectedMonthIndex = availableMonths.findIndex(item => item.month === selectedMonth)
+  const selectedSeries = scopeLoading ? undefined : availableMonths[selectedMonthIndex]
   const earlierMonth = selectedMonthIndex >= 0 ? availableMonths[selectedMonthIndex + 1]?.month : undefined
   const laterMonth = selectedMonthIndex > 0 ? availableMonths[selectedMonthIndex - 1]?.month : undefined
   const hasActiveFilters = Boolean(selectedOwner || category || subcategories.length || dateType !== 'billing')
   // Only expose a result for the current owner, period and filters.
   const snapshotKey = JSON.stringify([scopeKey, selectedMonth, snapshotMonthFrom, snapshotMonthTo, snapshotRetry])
-  const snapshotReady = !scopeLoading && !!selectedMonth && snapshotResult?.key === snapshotKey
+  const snapshotReady = snapshotOpen && !scopeLoading && !!selectedMonth && snapshotResult?.key === snapshotKey
   const categorySnapshot = snapshotReady ? snapshotResult.data : null
   const snapshotError = snapshotReady && !categorySnapshot
-  const snapshotLoading = !!selectedMonth && !snapshotReady
-  useEffect(() => {
-    setSnapshotMonthFrom(selectedMonth ?? '')
-    setSnapshotMonthTo(selectedMonth ?? '')
-  }, [selectedMonth])
+  const snapshotLoading = snapshotOpen && !!selectedMonth && !snapshotReady
+  useEffect(() => { setSnapshotRange(null) }, [selectedMonth])
 
   useEffect(() => {
-    if (!sessionId || !selectedMonth || scopeLoading) return
+    if (!snapshotOpen || !scopedSessionId || !selectedMonth) return
     const controller = new AbortController()
-    transactionsApi.scopeSession(sessionId, selectedOwner, controller.signal, category, subcategories)
-      .then((sid) => transactionsApi.getCategorySnapshot(
-        sid, controller.signal,
-        snapshotMonthFrom || undefined, snapshotMonthTo || undefined, dateType,
-      ))
-      .then(data => {
-        if (!controller.signal.aborted) setSnapshotResult({ key: snapshotKey, data })
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setSnapshotResult({ key: snapshotKey, data: null })
-      })
+    transactionsApi.getCategorySnapshot(
+      scopedSessionId, controller.signal, snapshotMonthFrom || undefined, snapshotMonthTo || undefined, dateType,
+    ).then(data => {
+      if (!controller.signal.aborted) setSnapshotResult({ key: snapshotKey, data })
+    }).catch(() => {
+      if (!controller.signal.aborted) setSnapshotResult({ key: snapshotKey, data: null })
+    })
     return () => controller.abort()
-  }, [sessionId, selectedMonth, scopeLoading, snapshotMonthFrom, snapshotMonthTo, dateType, selectedOwner, category, subcategories, snapshotKey])
+  }, [snapshotOpen, scopedSessionId, selectedMonth, snapshotMonthFrom, snapshotMonthTo, dateType, snapshotKey])
+
+  const incomeSources = useDashboardWidget(scopedSessionId, JSON.stringify([scopeKey, sourcesRetry]), transactionsApi.getIncomeSources)
+  const analyticsId = forecastOpen ? scopedSessionId : null
+  const analyticsKey = JSON.stringify([scopeKey, analyticsRetry])
+  const weeklySummary = useDashboardWidget(analyticsId, analyticsKey, transactionsApi.getWeeklySummary)
+  const forecast = useDashboardWidget(analyticsId, analyticsKey, transactionsApi.getForecast)
+  const velocity = useDashboardWidget(analyticsId, analyticsKey, transactionsApi.getSpendingVelocity)
+  const analytics = [weeklySummary, forecast, velocity]
 
   // ── Fetch the category/subcategory catalog (seeded names + everything in
   // use in this session, so a subcategory created once stays pickable) ──
@@ -626,7 +576,7 @@ export default function Dashboard() {
     if (!sessionId) return
     const controller = new AbortController()
     transactionsApi.getCategoryCatalog(controller.signal, sessionId)
-      .then((data) => setCategoryCatalog(data))
+      .then(data => { if (!controller.signal.aborted) setCategoryCatalog(data) })
       .catch(() => {})
     return () => controller.abort()
   }, [sessionId, refreshKey])
@@ -717,6 +667,7 @@ export default function Dashboard() {
 
   const availableCategoryNames = useMemo(
     () => Array.from(new Set([
+      ...(activeOverview?.categories.map((cat) => cat.name) ?? []),
       ...(categorySnapshot?.categories.map((cat) => cat.name) ?? []),
       ...ASSIGNABLE_CATEGORIES,
       ...(categoryCatalog?.categories.map((c) => c.name) ?? []),
@@ -724,7 +675,7 @@ export default function Dashboard() {
     ]))
       .filter((c) => c !== 'אחר') // chart-legend bucket, not an assignable category
       .sort((a, b) => a.localeCompare(b, 'he')),
-    [categorySnapshot, categoryCatalog, customCategories],
+    [activeOverview, categorySnapshot, categoryCatalog, customCategories],
   )
 
   // Subcategory names for the category currently shown in the drawer (seeded ∪
@@ -772,10 +723,9 @@ export default function Dashboard() {
     setSnapshotExcluded(new Set())
     setSnapshotMinAmount('')
     setSnapshotMaxAmount('')
-    setSnapshotMonthFrom('')
-    setSnapshotMonthTo('')
+    setSnapshotRange({ month: selectedMonth, from: '', to: '' })
     setSnapshotSelectedCats(null)
-  }, [])
+  }, [selectedMonth])
 
   const startCategoryRename = useCallback((categoryName: string) => {
     setEditingCategoryName(categoryName)
@@ -871,7 +821,7 @@ export default function Dashboard() {
   }
 
   // ── Loading ───────────────────────────────────────────────────────
-  if (!metrics && !error) {
+  if (!monthlyData && !error) {
     return (
       <div aria-busy="true" aria-label="טוען סקירה פיננסית">
         <div className="card-grid-responsive">
@@ -902,7 +852,6 @@ export default function Dashboard() {
     )
   }
 
-  if (!metrics) return null
 
   // ── Main view ──────────────────────────────────────────────────────
   return (
@@ -932,6 +881,8 @@ export default function Dashboard() {
 
       <div className="overview-tools">
       <OwnerSwitch owners={owners} />
+      {ownerError && <button className="finance-text-action" type="button"
+        onClick={() => setOwnersRetry(value => value + 1)}>טעינה חוזרת של רשימת הבעלים</button>}
       <details className="finance-filter">
         <summary>
           <SlidersHorizontal size={17} aria-hidden="true" />
@@ -968,7 +919,7 @@ export default function Dashboard() {
       {missingMonth && selectedMonth && !scopeLoading && <p role="status" className="finance-muted">
         אין נתונים עבור {formatMonthLabel(missingMonth)} בסינון הזה. מוצג {formatMonthLabel(selectedMonth)}.
       </p>}
-      <MonthlyPulse userId={user?.id || 'guest'} sessionId={sessionId} month={selectedMonth}
+      <MonthlyPulse userId={user?.id || 'guest'} sessionId={sessionId} scopedSessionId={scopedSessionId} month={selectedMonth}
         overview={activeOverview} loading={monthOverviewLoading} dateType={dateType} owner={selectedOwner}
         category={category} subcategories={subcategories} refreshKey={refreshKey} calendarDay={calendarDay}
         onApplyView={view => { setCategory(view.category); setSubcategories(view.subcategories); setSelectedOwner(view.owner); setDateType(view.dateType) }}
@@ -980,19 +931,22 @@ export default function Dashboard() {
         }} />
 
       <div className="finance-analytics">
-        <ActivityFeed key={overviewKey} sessionId={sessionId} month={scopeLoading ? null : selectedMonth} owner={selectedOwner}
+        <ActivityFeed key={periodKey} sessionId={sessionId} scopedSessionId={scopedSessionId} month={scopeLoading ? null : selectedMonth} owner={selectedOwner}
           dateType={dateType} category={category} subcategories={subcategories} onOpen={setDrawerTransaction}
           onAll={() => { if (selectedMonth) navigate({ pathname: '/transactions', search: createSearchParams({ session_id: sessionId, month: selectedMonth, date_type: dateType }).toString() }) }} />
         <MonthlyCategories key={`categories:${overviewKey}`} month={selectedMonth} overview={activeOverview}
-          loading={monthOverviewLoading} failed={!!selectedMonth && monthOverviewError && !monthOverviewLoading}
-          onRetry={() => setOverviewRetry(value => value + 1)} onCategory={handleCategoryCardClick} />
+          partial={Boolean(selectedSeries?.spending_partial || selectedSeries?.possible_debit_repeats)}
+          loading={monthOverviewLoading} failed={!!selectedMonth && !!monthOverviewError && !monthOverviewLoading}
+          onRetry={() => monthOverviewError === 'expired'
+            ? setRefreshKey(value => value + 1)
+            : setOverviewRetry(value => value + 1)} onCategory={handleCategoryCardClick} />
       </div>
 
       {import.meta.env.VITE_PENDING_APPROVALS === 'true' && user && !isSampleActive() &&
         <PendingApprovals key={user.id} userId={user.id} refreshKey={refreshKey} />}
 
-      {(categorySnapshot || snapshotError || snapshotLoading) && (
-        <details className="finance-secondary">
+      {selectedMonth && (
+        <details className="finance-secondary" open={snapshotOpen} onToggle={e => setSnapshotOpen(e.currentTarget.open)}>
           <summary><strong>ניתוח קטגוריות וניהול סיווגים</strong><ChevronDown size={17} aria-hidden="true" /></summary>
       {snapshotLoading && <p className="snapshot-status" role="status">טוען סיכום הוצאות…</p>}
       {snapshotError && (
@@ -1238,9 +1192,9 @@ export default function Dashboard() {
               {/* Month range */}
               <div className="snapshot-month-range" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                 <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', whiteSpace: 'nowrap' }}>תקופה:</span>
-                <Select className="compact" ariaLabel="מחודש" options={[{ value: '', label: 'מתחילת התקופה' }, ...availableMonths.map((m) => ({ value: m.month, label: m.month }))]} value={snapshotMonthFrom} onChange={setSnapshotMonthFrom} />
+                <Select className="compact" ariaLabel="מחודש" options={[{ value: '', label: 'מתחילת התקופה' }, ...availableMonths.map((m) => ({ value: m.month, label: m.month }))]} value={snapshotMonthFrom} onChange={from => setSnapshotRange({ month: selectedMonth, from, to: snapshotMonthTo })} />
                 <span style={{ fontSize: '0.6875rem', color: 'var(--text-muted)' }}>עד</span>
-                <Select className="compact" ariaLabel="עד חודש" options={[{ value: '', label: 'סוף התקופה' }, ...availableMonths.map((m) => ({ value: m.month, label: m.month }))]} value={snapshotMonthTo} onChange={setSnapshotMonthTo} />
+                <Select className="compact" ariaLabel="עד חודש" options={[{ value: '', label: 'סוף התקופה' }, ...availableMonths.map((m) => ({ value: m.month, label: m.month }))]} value={snapshotMonthTo} onChange={to => setSnapshotRange({ month: selectedMonth, from: snapshotMonthFrom, to })} />
               </div>
 
               {/* Excluded chips */}
@@ -1535,11 +1489,12 @@ export default function Dashboard() {
       {/* ── Income sources (where income came from) ────────────────── */}
         </details>
       )}
+      {incomeSources === null && <div className="finance-retry">
+        <p role="status">מקורות ההכנסה לא נטענו.</p>
+        <button type="button" className="finance-action" onClick={() => setSourcesRetry(value => value + 1)}>טעינה חוזרת של מקורות ההכנסה</button>
+      </div>}
       {incomeSources && incomeSources.sources.length > 0 && (
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.1, duration: 0.35 }}
+        <div
           style={{ marginTop: 'var(--space-lg)', position: 'relative', zIndex: 1 }}
         >
           <div className="section-header-v2" style={{ flexWrap: 'wrap' }}>
@@ -1583,18 +1538,20 @@ export default function Dashboard() {
               )
             })}
           </div>
-        </motion.div>
+        </div>
       )}
 
-      {(weeklySummary || forecast || velocity) && (
-        <details className="finance-secondary">
+      <details className="finance-secondary" open={forecastOpen} onToggle={e => setForecastOpen(e.currentTarget.open)}>
           <summary><strong>קצב הוצאות ותחזית</strong><ChevronDown size={17} aria-hidden="true" /></summary>
+        {forecastOpen && analytics.some(value => value === undefined) &&
+          <p role="status">טוענים את נתוני התחזית…</p>}
+        {forecastOpen && analytics.some(value => value === null) &&
+          <div className="finance-retry"><p role="status">חלק מנתוני התחזית לא נטענו.</p>
+            <button type="button" className="finance-action" onClick={() => setAnalyticsRetry(value => value + 1)}>טעינה חוזרת של התחזית</button>
+          </div>}
       {/* ── Weekly Summary ─────────────────────────────────────────── */}
       {weeklySummary && (
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.3, duration: 0.35 }}
+        <div
           className="dashboard-weekly-row"
           style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-md)', marginTop: 'var(--space-lg)', marginBottom: 'var(--space-lg)', position: 'relative', zIndex: 1 }}
         >
@@ -1615,17 +1572,14 @@ export default function Dashboard() {
             <p style={{ margin: 0, fontSize: '1.5rem', fontWeight: 700, color: 'var(--text-primary)', fontFamily: 'var(--font-mono)', direction: 'ltr', textAlign: 'right' }}>{formatCurrency(weeklySummary.last_week.total)}</p>
             <p style={{ margin: '6px 0 0', fontSize: '0.75rem', color: 'var(--text-muted)' }}>{weeklySummary.last_week.count} עסקאות{weeklySummary.last_week.top_category ? ` · ${weeklySummary.last_week.top_category}` : ''}</p>
           </div>
-        </motion.div>
+        </div>
       )}
 
       {/* Bento grid charts removed — data available in ניהול נתונים */}
 
       {/* ── Forecast & Velocity ────────────────────────────────────── */}
       {(forecast || velocity) && (
-        <motion.div
-          initial={{ opacity: 0, y: 12 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.4, duration: 0.35 }}
+        <div
           style={{ display: 'grid', gridTemplateColumns: forecast && velocity ? '1fr 1fr' : '1fr', gap: 'var(--space-md)', marginTop: 'var(--space-lg)' }}
           className="dashboard-premium-row"
         >
@@ -1729,11 +1683,10 @@ export default function Dashboard() {
               })()}
             </Card>
           )}
-        </motion.div>
+        </div>
       )}
 
-        </details>
-      )}
+      </details>
 
       {/* ── Category Transactions Drawer ────────────────────────────── */}
       <CategoryTransactionsDrawer
