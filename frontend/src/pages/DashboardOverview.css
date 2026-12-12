@@ -678,3 +678,57 @@
 @media (pointer: coarse) {
   .finance-dashboard .finance-pace-slider { min-height: 42px; }
 }
+
+/* Keep the financial headline distinct from the detail on both themes. */
+.finance-dashboard { --finance-card-inset: clamp(12px, 1.45vw, 20px); }
+.finance-dashboard .finance-balance { padding: var(--finance-card-inset); }
+.finance-balance-hero {
+  padding: clamp(15px, 2vw, 24px);
+  border: 1px solid rgb(255 255 255 / .15);
+  border-radius: 14px;
+  color: #f1fffa;
+  background:
+    radial-gradient(ellipse at 100% 0%, #235950 0%, transparent 68%),
+    linear-gradient(145deg, #103e3b, #082b33);
+}
+.finance-balance-hero h2, .finance-balance-hero .finance-main-amount { color: inherit; }
+.finance-balance-hero .finance-spending > span { color: #d5ede7; }
+.finance-balance-hero .finance-balance-icon,
+.finance-balance-hero .finance-period-status {
+  background: rgb(223 255 243 / .12);
+  color: #e1fff6;
+  border-color: rgb(223 255 243 / .24);
+}
+.finance-balance-hero .finance-main-amount {
+  font-size: clamp(28px, 4.3vw, 56px);
+  margin-block-start: 10px;
+}
+.finance-balance .finance-kpis {
+  gap: 8px;
+  margin-block: 10px;
+}
+.finance-balance .finance-kpi {
+  align-self: stretch;
+  justify-content: start;
+  min-height: 0;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--accent-muted) 28%, var(--bg-card));
+}
+.finance-balance .finance-income-share { margin-block: 0 12px; }
+.finance-balance .finance-ledger-action {
+  align-self: stretch;
+  justify-content: space-between;
+  min-height: 44px;
+  border-radius: 10px;
+  padding-inline: 12px;
+}
+.finance-comparison .finance-pace-values > div { border-radius: 11px; }
+.finance-filter > summary:focus-visible { outline-offset: -3px; }
+@media (max-width: 460px) {
+  .finance-balance-hero .finance-balance-icon { width: 34px; height: 34px; }
+  .finance-balance-hero .finance-balance-icon svg { width: 18px; height: 18px; }
+  .finance-balance .finance-kpi { padding: 8px; }
+  .finance-balance .finance-kpi > span { font-size: .73rem; line-height: 1.35; }
+}

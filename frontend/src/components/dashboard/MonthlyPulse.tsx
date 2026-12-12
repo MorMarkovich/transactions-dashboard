@@ -184,14 +184,14 @@ export default function MonthlyPulse(props: Props) {
     <section className="finance-overview" aria-label="תמונת מצב חודשית">
       <div className="finance-overview-grid">
         <div className="finance-balance" aria-busy={loading}>
-          <div className="finance-balance-top">
-            <div>
-              <h2>הוצאות החודש</h2>
-              {currentIsOpen && <span className="finance-period-status">{futureExpenses > 0 ? 'כולל חיובים עתידיים' : pace?.length === 0 ? 'חודש עתידי' : 'חודש פתוח'}</span>}
+          <div className="finance-balance-hero">
+            <div className="finance-balance-top">
+              <div>
+                <h2>הוצאות החודש</h2>
+                {currentIsOpen && <span className="finance-period-status">{futureExpenses > 0 ? 'כולל חיובים עתידיים' : pace?.length === 0 ? 'חודש עתידי' : 'חודש פתוח'}</span>}
+              </div>
+              <span className="finance-balance-icon"><Wallet size={21} aria-hidden="true" /></span>
             </div>
-            <span className="finance-balance-icon"><Wallet size={21} aria-hidden="true" /></span>
-          </div>
-          <div className="finance-kpis">
             <div className="finance-spending">
               <strong className="finance-main-amount">{displayAmount(current?.total_expenses)}</strong>
               <span>{current ? `${current.transaction_count.toLocaleString('he-IL')} עסקאות הוצאה` : loading ? 'מעדכנים את הסיכום' : 'אין נתונים לתצוגה'}</span>
@@ -199,6 +199,8 @@ export default function MonthlyPulse(props: Props) {
                 מתוכן <bdi dir="ltr">{formatCurrency(futureExpenses)}</bdi> שתאריכן בהמשך
               </span>}
             </div>
+          </div>
+          <div className="finance-kpis">
             <div className="finance-kpi finance-income">
               <span><ArrowDownLeft size={16} aria-hidden="true" /> הכנסות שנקלטו</span>
               <strong>{displayAmount(current?.total_income)}</strong>

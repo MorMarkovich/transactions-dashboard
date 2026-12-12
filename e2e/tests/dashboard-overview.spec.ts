@@ -279,3 +279,42 @@ test('spending pace compares equal days and keeps future charges separate', asyn
     if (theme === 'dark') await page.getByRole('banner').getByRole('button', { name: 'מעבר למצב בהיר' }).click()
   }
 })
+
+test('workspace rail keeps data navigation and file upload reachable at short heights', async ({ page, isMobile }) => {
+  await page.setViewportSize(isMobile ? { width: 390, height: 620 } : { width: 1280, height: 680 })
+  await openOverview(page)
+  if (isMobile) await page.getByRole('navigation', { name: 'ניווט מהיר' }).getByRole('button', { name: 'פתח תפריט' }).click()
+  const rail = page.locator('aside.sidebar')
+  const data = rail.getByRole('link', { name: 'חשבונות ונתונים' })
+  const upload = rail.getByText('העלאת קובץ', { exact: true })
+  await data.scrollIntoViewIfNeeded()
+  expect(await data.evaluate(element => {
+    const bounds = element.getBoundingClientRect()
+    const hit = document.elementFromPoint(bounds.left + bounds.width / 2, bounds.top + bounds.height / 2)
+    return hit !== null && element.contains(hit)
+  })).toBe(true)
+  await upload.click()
+  await expect(rail.locator('details.sidebar-upload-section')).toHaveAttribute('open', '')
+  await expect(rail.getByRole('button', { name: 'פורמטים נתמכים' })).toBeVisible()
+  await upload.click()
+  await expect(rail.locator('details.sidebar-upload-section')).not.toHaveAttribute('open', '')
+  const signOut = rail.getByRole('button', { name: 'התנתק', exact: true })
+  const railFits = () => signOut.evaluate(element => {
+    const { top, bottom } = element.getBoundingClientRect()
+    return top >= 0 && bottom <= window.innerHeight
+  })
+  await upload.focus()
+  await page.keyboard.press('Tab') // Account settings
+  await page.keyboard.press('Tab') // Sign out
+  await expect(signOut).toBeFocused()
+  await expect.poll(railFits).toBe(true)
+  if (!isMobile) {
+    await rail.hover()
+    await page.mouse.wheel(0, -800)
+    await expect.poll(() => rail.evaluate(element => element.scrollTop)).toBe(0)
+    await page.mouse.wheel(0, 800)
+    await expect.poll(railFits).toBe(true)
+  }
+  await data.click()
+  await expect(page).toHaveURL(/\/data-management\?session_id=overview-demo$/)
+})
