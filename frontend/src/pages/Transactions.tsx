@@ -87,6 +87,13 @@ const DATE_CHIPS: DateChip[] = [
 // Component
 // ---------------------------------------------------------------------------
 export default function Transactions() {
+  const [searchParams] = useSearchParams()
+  const { owner } = useDashboardFilters()
+  const scope = JSON.stringify(['session_id', 'month', 'date_type'].map(key => searchParams.get(key)).concat(owner))
+  return <TransactionsView key={scope} />
+}
+
+function TransactionsView() {
   const [searchParams, setSearchParams] = useSearchParams()
   const categoryColor = useCategoryColor()
   const sessionId = searchParams.get('session_id')
@@ -102,6 +109,7 @@ export default function Transactions() {
   const [serverAvg, setServerAvg] = useState(0)
   const [expenseCount, setExpenseCount] = useState(0)
   const [incomeCount, setIncomeCount] = useState(0)
+  const [spendingPartial, setSpendingPartial] = useState(false)
   const [totalExpenses, setTotalExpenses] = useState(0)
   const [totalIncome, setTotalIncome] = useState(0)
   const [medianTransaction, setMedianTransaction] = useState(0)
@@ -116,7 +124,7 @@ export default function Transactions() {
   // Filter / pagination state
   // The view (page, filters, date chip) survives leaving and re-entering the
   // page: it is kept per session in sessionStorage.
-  const viewKey = `tx-view:v1:${sessionId || ''}${month ? `:${monthBasis}:${month}` : ''}`
+  const viewKey = `tx-view:v1:${sessionId || ''}${month ? `:${monthBasis}:${month}` : ''}${owner ? `:owner=${encodeURIComponent(owner)}` : ''}`
   const [saved] = useState(() => {
     try {
       return JSON.parse(sessionStorage.getItem(viewKey) || 'null') as {
@@ -170,6 +178,7 @@ export default function Transactions() {
   const [exportError, setExportError] = useState<string | null>(null)
 
   const apiFilters = useMemo(() => ({
+    hide_salary: true,
     ...(month && { month, date_type: monthBasis }),
     category: category || filters.category,
     search: filters.search,
@@ -254,6 +263,7 @@ export default function Transactions() {
         setServerAvg(response.avg_transaction ?? 0)
         setExpenseCount(response.expense_count ?? 0)
         setIncomeCount(response.income_count ?? 0)
+        setSpendingPartial(response.spending_partial === true)
         setTotalExpenses(response.total_expenses ?? 0)
         setTotalIncome(response.total_income ?? 0)
         setMedianTransaction(response.median_transaction ?? 0)
@@ -449,7 +459,7 @@ export default function Transactions() {
       {!loading && total > 0 && (
         <WorkspaceMetrics label="סיכום עסקאות בסינון" metrics={[
           { label: 'סה"כ עסקאות', value: formatNumber(stats.count), icon: Hash },
-          { label: 'הוצאות', value: formatCurrency(stats.totalExpenses), icon: TrendingDown, tone: 'negative', detail: `${formatNumber(stats.expenseCount)} עסקאות` },
+          { label: spendingPartial ? 'הוצאות (סיכום חלקי)' : 'הוצאות', value: formatCurrency(stats.totalExpenses), icon: TrendingDown, tone: 'negative', detail: `${formatNumber(stats.expenseCount)} עסקאות` },
           { label: 'הכנסות', value: formatCurrency(stats.totalIncome), icon: TrendingUp, tone: 'positive', detail: `${formatNumber(stats.incomeCount)} עסקאות` },
         ]} />
       )}

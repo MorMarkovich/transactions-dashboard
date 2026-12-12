@@ -127,6 +127,7 @@ export default function MonthlyBreakdown() {
           transactionsApi.getCategoryMonthlyComparison(sid, dateType, signal),
           transactionsApi.getIndustryMonthly(sid, dateType, signal).catch(() => null),
         ])
+        if (signal.aborted) return
         setHasBillingDate(metrics.has_billing_date ?? false)
         setComparison(comparisonData)
         if (industryData) setIndustryMonthly(industryData)
@@ -135,7 +136,7 @@ export default function MonthlyBreakdown() {
         if (typeof err === 'object' && err !== null && 'name' in err && (err as { name: string }).name === 'CanceledError') return
         setError(err instanceof Error ? err.message : 'שגיאה בטעינת הנתונים')
       } finally {
-        setLoading(false)
+        if (!signal.aborted) setLoading(false)
       }
     }
 
@@ -288,7 +289,7 @@ export default function MonthlyBreakdown() {
   }
 
   // ── Loading ───────────────────────────────────────────────────────
-  if (loading && !comparison) {
+  if (loading) {
     return (
       <div>
         <Skeleton variant="rectangular" height={60} />
@@ -305,7 +306,8 @@ export default function MonthlyBreakdown() {
     )
   }
 
-  if (!comparison || !comparison.months.length || !comparison.categories.length) {
+  const partialMonths = comparison?.partial_months ?? []
+  if (!comparison || (!partialMonths.length && (!comparison.months.length || !comparison.categories.length))) {
     return (
       <EmptyState
         icon="📅"
@@ -448,6 +450,12 @@ export default function MonthlyBreakdown() {
         </div>
       )}
 
+      {partialMonths.length ? (
+        <section className="finance-panel" role="status">
+          <h2>השוואת ההוצאות אינה זמינה</h2>
+          <p>סיכום ההוצאות חלקי בחודשים {partialMonths.join(', ')}. חיובי אשראי בבנק טרם הותאמו לפירוט.</p>
+        </section>
+      ) : <>
       {/* ── Pie: category breakdown for a chosen month ─────────────── */}
       <motion.div
         initial={{ opacity: 0, y: 12 }}
@@ -690,6 +698,7 @@ export default function MonthlyBreakdown() {
           </Card>
         </motion.div>
       )}
+      </>}
     </div>
   )
                                   }

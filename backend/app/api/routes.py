@@ -31,12 +31,16 @@ from ..services.data_processor import (
     process_data, clean_dataframe,
     apply_unconditional_overrides, apply_ai_tool_override, derive_subcategory,
     apply_issuer_category, normalize_merchant, apply_trip_window_heuristic,
-    compute_txn_keys, txn_fingerprint, locked_mask, apply_category_migration, foreign_card_mask,
+    compute_txn_keys, locked_mask, apply_category_migration, foreign_card_mask,
     drop_neutral_financing, match_refunds,
 )
-from ..services.transaction_amounts import detect_refunds, income_mask, refund_mask, spending_mask, spending_rows
+from ..services.source_identity import restore_deduplication_key
+from ..services.settlement_reconciliation import classify_settlements, imported_bank_outflows, reconciliation_totals
+from ..services.transaction_amounts import (
+    SALARY_CATEGORY, detect_refunds, income_mask, refund_mask, salary_income_mask, spending_mask, spending_rows,
+)
 from ..core.constants import (
-    CREDIT_CARD_PAYMENT_KEYWORDS, INTERNAL_TRANSFER_PATTERN, KEYWORD_TO_CATEGORY, EXACT_WORD_KEYWORDS,
+    INTERNAL_TRANSFER_PATTERN, KEYWORD_TO_CATEGORY, EXACT_WORD_KEYWORDS,
     CATEGORY_ICONS, SUBCATEGORY_ICONS, get_subcategory_catalog,
     AI_CATEGORY, AI_SUBCATEGORY, AI_SUBCATEGORIZE_SKIP, migrate_category,
 )
@@ -447,15 +451,13 @@ def restore_session(body: RestoreSessionRequest):
             df['חודש_חיוב'] = df['תאריך_חיוב'].dt.strftime('%m/%Y')
 
         # ── Deduplicate transactions ────────────────────────────────────
-        # Only remove rows that match on ALL three fields (date + amount +
-        # description).  Requiring the description prevents dropping
-        # legitimate different transactions that happen to share the same
-        # date and amount.
+        # Similar-looking entries can be distinct purchases on different sources.
+        # Keep source and owner boundaries during restore as well as during sync.
         original_count = len(df)
-        dedup_cols = ['תאריך', 'סכום', 'תיאור']
-
-        if all(c in df.columns for c in dedup_cols):
-            df = df.drop_duplicates(subset=dedup_cols, keep='first').reset_index(drop=True)
+        dedup_cols = {'תאריך', 'סכום', 'תיאור'}
+        if dedup_cols.issubset(df.columns):
+            keys = df.apply(restore_deduplication_key, axis=1)
+            df = df.loc[~keys.duplicated()].reset_index(drop=True)
 
         duplicates_removed = original_count - len(df)
         df['_is_refund'] = detect_refunds(df)
@@ -620,45 +622,11 @@ def restore_session(body: RestoreSessionRequest):
         # (User-defined category rules are applied above, before the AI step,
         # so rule-covered merchants skip the web search — see that block.)
 
-        # ── Remove credit-card bill payments from bank statement rows ──
-        # When the user uploads both a bank file and a credit-card file,
-        # the bank file contains a lump-sum payment to the card company
-        # (e.g. "ישראכרט חיוב ₪5,376") while the card file already lists
-        # all the individual charges.  Keeping both would double-count.
-        cc_payments_removed = 0
-        has_billing_date = 'תאריך_חיוב' in df.columns
+        # Keep source debits in the ledger; only the spending views suppress
+        # verified import overlaps or label a possible overlap unresolved.
         has_desc = 'תיאור' in df.columns
-        if has_billing_date and has_desc:
-            # Identify bank-statement rows. Newer uploads carry an explicit
-            # _is_bank_row marker that survives concat + Supabase round-trip.
-            # Older uploads (saved before that marker was added) fall back
-            # to the legacy heuristic: bank rows had NaT for תאריך_חיוב.
-            if '_is_bank_row' in df.columns:
-                is_bank_row = df['_is_bank_row'].fillna(False).astype(bool)
-            else:
-                is_bank_row = df['תאריך_חיוב'].isna()
-
-            has_cc_rows = (~is_bank_row).any()
-            has_bank_rows = is_bank_row.any()
-
-            if has_cc_rows and has_bank_rows:
-                # Among bank-statement rows, drop outbound card-company
-                # payments only. Positive rows can be legitimate income or
-                # refunds (for example salary paid via Isracard) and must stay.
-                desc_lower = df['תיאור'].str.lower()
-                is_cc_payment = desc_lower.str.contains(
-                    '|'.join(CREDIT_CARD_PAYMENT_KEYWORDS),
-                    na=False,
-                )
-                is_outbound_payment = (
-                    df['סכום'] < 0
-                    if 'סכום' in df.columns
-                    else pd.Series(False, index=df.index)
-                )
-                cc_payment_mask = is_bank_row & is_outbound_payment & is_cc_payment
-                cc_payments_removed = int(cc_payment_mask.sum())
-                if cc_payments_removed > 0:
-                    df = df[~cc_payment_mask].reset_index(drop=True)
+        classify_settlements(df)
+        cc_payments_removed = 0
 
         # ── Remove internal transfers (Bit withdrawal into the joint account) ──
         internal_transfers_removed = 0
@@ -686,11 +654,14 @@ def restore_session(body: RestoreSessionRequest):
         if 'id' not in df.columns:
             df['id'] = pd.Series(range(len(df)), dtype='int64')
         else:
-            df['id'] = pd.to_numeric(df['id'], errors='coerce')
-            if df['id'].isna().any():
-                missing_mask = df['id'].isna()
-                df.loc[missing_mask, 'id'] = df.index[missing_mask]
-            df['id'] = df['id'].astype('int64')
+            ids = pd.to_numeric(df['id'], errors='coerce')
+            valid = ids.notna() & np.isfinite(ids) & ids.mod(1).eq(0) & ids.between(0, 2**53 - 1)
+            keep = valid & ~ids.duplicated(keep='first')
+            # Old multi-file snapshots reuse row numbers across files. Keep
+            # valid first IDs, but never let an edit target two retained rows.
+            used_ids = {int(value) for value in ids[keep]}
+            unused = (value for value in range(len(df)) if value not in used_ids)
+            df['id'] = [int(value) if retain else next(unused) for value, retain in zip(ids, keep)]
 
         # ── Single-transaction overrides (highest precedence) ──────────
         # "אל תשנה סיווג של עסקאות דומות": pins saved per fingerprint in
@@ -802,7 +773,7 @@ def update_transaction_note(body: UpdateTransactionNoteRequest):
     # The fingerprint lets the frontend persist the note in Supabase
     # (transaction_notes) so it survives restores and cold starts.
     row = df.loc[mask].iloc[0]
-    txn_key = txn_fingerprint(row.get('תאריך'), row.get('סכום'), row.get('תיאור'))
+    txn_key = compute_txn_keys(df).at[row.name]
     return {"success": True, "txn_key": txn_key, "notes": value}
 
 
@@ -846,7 +817,7 @@ def update_transaction_category(body: UpdateTransactionCategoryRequest):
 
     row = df.loc[mask].iloc[0]
     merchant = str(row['תיאור']) if 'תיאור' in df.columns else None
-    txn_key = txn_fingerprint(row.get('תאריך'), row.get('סכום'), row.get('תיאור'))
+    txn_key = compute_txn_keys(df).at[row.name]
 
     only_this = body.only_this or is_generic_bit(merchant or "")
     if only_this:
@@ -924,11 +895,12 @@ def bulk_update_category(body: BulkUpdateCategoryRequest):
         df['קטגוריה_משנה'] = ''
 
     # Per-row info for Supabase persistence, computed BEFORE mutation.
+    keys = compute_txn_keys(df)
     items = [
         {
             "id": int(row['id']),
             "merchant": str(row.get('תיאור', '')),
-            "txn_key": txn_fingerprint(row.get('תאריך'), row.get('סכום'), row.get('תיאור')),
+            "txn_key": keys.at[row.name],
         }
         for _, row in df.loc[sel_mask].iterrows()
     ]
@@ -991,7 +963,7 @@ def update_transaction_subcategory(body: UpdateTransactionSubcategoryRequest):
     row = df.loc[mask].iloc[0]
     merchant = str(row['תיאור']) if 'תיאור' in df.columns else None
     category = str(row['קטגוריה']) if 'קטגוריה' in df.columns else None
-    txn_key = txn_fingerprint(row.get('תאריך'), row.get('סכום'), row.get('תיאור'))
+    txn_key = compute_txn_keys(df).at[row.name]
 
     only_this = body.only_this or is_generic_bit(merchant or "")
     if only_this:
@@ -1134,12 +1106,16 @@ def get_transactions(
     page_size: int = 100,
     month: Optional[str] = None,
     date_type: Literal["transaction", "billing"] = "transaction",
+    hide_salary: bool = False,
 ):
     """Get transactions with filters"""
     if sessionId not in sessions:
         raise HTTPException(status_code=404, detail="Session not found")
 
     df = sessions[sessionId].copy()
+    partial_months = _partial_spending_months(df, date_type)
+    if hide_salary:
+        df = df.loc[~salary_income_mask(df)]
 
     # Apply filters
     if month:
@@ -1247,6 +1223,7 @@ def get_transactions(
     return {
         "transactions": transactions,
         "total": total,
+        "spending_partial": month in partial_months if month else bool(partial_months),
         "total_amount": total_amount,
         "avg_transaction": avg_transaction,
         "expense_count": expense_count,
@@ -1485,7 +1462,7 @@ def _filter_owner(df: pd.DataFrame, owner: Optional[str]) -> pd.DataFrame:
         if owner in ('joint', 'משותף'):
             df = df[df['_owner'].astype(str).str.strip().isin(['joint', 'משותף'])]
         else:
-            df = df[df['_owner'] == owner]
+            df = df[df['_owner'].fillna('').astype(str).str.strip() == owner]
     return df
 
 
@@ -1518,6 +1495,11 @@ def scope_session(body: ScopeSessionRequest):
     if not owner and not category and not subcategories:
         return {"session_id": base}
     df = sessions[base].copy()
+    # A filtered view may omit a bank debit while retaining related card rows.
+    # Carry period flags only, never amounts from outside the selected scope.
+    df.attrs['partial_spending_months'] = {
+        basis: sorted(_partial_spending_months(df, basis)) for basis in ('billing', 'transaction')
+    }
     df = _filter_owner(df, owner)
     if category and 'קטגוריה' in df.columns:
         df = df[df['קטגוריה'] == category]
@@ -2083,12 +2065,16 @@ def export_transactions(
     max_amount: Optional[float] = None,
     month: Optional[str] = None,
     date_type: Literal["transaction", "billing"] = "transaction",
+    hide_salary: bool = False,
 ):
     """Export transactions to Excel"""
     if sessionId not in sessions:
         raise HTTPException(status_code=404, detail="Session not found")
     
     df = sessions[sessionId].copy()
+    partial_months = _partial_spending_months(df, date_type)
+    if hide_salary:
+        df = df.loc[~salary_income_mask(df)]
     
     # Apply filters
     if month:
@@ -2116,7 +2102,8 @@ def export_transactions(
         if max_amount is not None:
             df = df[df['סכום_מוחלט'] <= max_amount]
 
-    excel_buffer = export_to_excel(df.sort_values(by='תאריך', ascending=False))
+    excel_buffer = export_to_excel(df.sort_values(by='תאריך', ascending=False),
+                                   spending_partial=month in partial_months if month else bool(partial_months))
     
     return StreamingResponse(
         BytesIO(excel_buffer.getvalue()),
@@ -2283,6 +2270,11 @@ def get_income_analysis(
     empty = {"transactions": [], "total": 0, "count": 0, "average": 0, "months": [], "sources": [], "categories": []}
     if income.empty:
         return empty
+    # Normalize the view without rewriting saved amounts, labels or rules.
+    salary = salary_income_mask(income)
+    if salary.any():
+        income.loc[salary, 'קטגוריה'] = SALARY_CATEGORY
+        income.loc[salary, 'קטגוריה_משנה'] = ''
     income['_month'] = _month_series(income, 'transaction').astype(str)
     if month:
         income = income[income['_month'] == month]
@@ -2696,6 +2688,12 @@ def get_merchant_transactions(
     return {"transactions": transactions, "total": total}
 
 
+def _partial_spending_months(df: pd.DataFrame, date_type: str) -> set[str]:
+    stored = df.attrs.get('partial_spending_months', {}).get(date_type, ())
+    unresolved = df.loc[df['_spending_partial_source'].eq(True)] if '_spending_partial_source' in df else df.iloc[0:0]
+    return set(stored) | {str(m) for m in _month_series(unresolved, date_type).dropna() if m}
+
+
 @router.get("/charts/v2/monthly")
 @_offload
 def get_monthly_v2(
@@ -2708,8 +2706,9 @@ def get_monthly_v2(
         raise HTTPException(status_code=404, detail="Session not found")
 
     df = sessions[sessionId]
+    partial_months = pd.Index(sorted(_partial_spending_months(df, date_type)))
     df = drop_neutral_financing(df)
-    if df.empty:
+    if df.empty and partial_months.empty:
         return {"months": []}
 
     active = df.loc[df['סכום'] != 0].copy()
@@ -2718,11 +2717,14 @@ def get_monthly_v2(
     expenses = spending_rows(active).groupby('_month')['_net_expense'].sum()
     income = active.loc[income_mask(active)].groupby('_month')['סכום'].sum() if include_income else None
     keys = expenses.index if income is None else expenses.index.union(income.index)
+    keys = keys.union(partial_months)
     months = []
     for month in sorted(keys, key=_month_key):
         item = {"month": str(month), "amount": round(_sanitize(float(expenses.get(month, 0))), 2)}
         if income is not None:
             item["income"] = round(_sanitize(float(income.get(month, 0))), 2)
+        if month in partial_months:
+            item["spending_partial"] = True
         months.append(item)
     return {"months": months}
 
@@ -2979,13 +2981,19 @@ def get_month_overview(
     if sessionId not in sessions:
         raise HTTPException(status_code=404, detail="Session not found")
 
-    df = drop_neutral_financing(sessions[sessionId])
+    df = sessions[sessionId]
     today = datetime.now(ISRAEL_TIME).date()
-    # Group by the shift-aware month (so salaries land in their attributed month).
-    month_df = df if df.empty else df.loc[_month_series(df, date_type).eq(month)]
+    scoped = df if df.empty else df.loc[_month_series(df, date_type).eq(month)]
+    reconciliation = reconciliation_totals(scoped)
+    spending_partial = month in _partial_spending_months(df, date_type)
+    cash_outflow = imported_bank_outflows(df, month)
+    month_df = drop_neutral_financing(scoped)
     if month_df.empty:
         return {
             "month": month, "categories": [], "total_expenses": 0, "total_income": 0, "transaction_count": 0,
+            **({"settlements": reconciliation} if reconciliation else {}),
+            **({"spending_partial": True} if spending_partial else {}),
+            **({"imported_bank_outflow": cash_outflow} if cash_outflow else {}),
             "cumulative_expenses": _cumulative_expenses(month_df, month, date_type, today),
         }
 
@@ -3018,6 +3026,9 @@ def get_month_overview(
         "total_expenses": total_expenses,
         "total_income": total_income,
         "transaction_count": int(len(expenses)),
+        **({"settlements": reconciliation} if reconciliation else {}),
+        **({"spending_partial": True} if spending_partial else {}),
+        **({"imported_bank_outflow": cash_outflow} if cash_outflow else {}),
         "cumulative_expenses": _cumulative_expenses(expenses, month, date_type, today),
     }
 
@@ -3136,9 +3147,13 @@ def get_category_monthly_comparison(
         raise HTTPException(status_code=404, detail="Session not found")
 
     df = sessions[sessionId]
+    partial_months = sorted(_partial_spending_months(df, date_type), key=_month_key)
     df = drop_neutral_financing(df)
     expenses = spending_rows(df)
     empty = {"months": [], "categories": [], "month_totals": {}, "grand_total": 0}
+    if partial_months:
+        # Do not compute percentages or cross-period deltas on incomplete inputs.
+        return {**empty, "partial_months": partial_months}
     if expenses.empty:
         return empty
 

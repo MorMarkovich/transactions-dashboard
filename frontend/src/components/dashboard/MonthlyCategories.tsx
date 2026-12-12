@@ -18,6 +18,7 @@ interface Props {
 export default function MonthlyCategories({ month, overview, loading, failed, onRetry, onCategory }: Props) {
   const [expanded, setExpanded] = useState(false)
   const categories = (overview?.categories ?? []).filter(item => item.expenses !== 0).sort((a, b) => b.expenses - a.expenses)
+  const partial = overview?.spending_partial === true || (overview?.settlements?.unresolved_cents ?? 0) > 0
   const shown = expanded ? categories : categories.slice(0, 5)
   const total = categories.reduce((sum, item) => sum + Math.max(item.expenses, 0), 0)
 
@@ -25,7 +26,7 @@ export default function MonthlyCategories({ month, overview, loading, failed, on
     <section className="finance-panel finance-categories" aria-labelledby="finance-categories-title" aria-busy={loading}>
       <div className="finance-section-heading"><div>
         <h2 id="finance-categories-title">לאן הלך הכסף?</h2>
-        {month && <p>הוצאות לפי קטגוריה · {formatMonthLabel(month)}</p>}
+        {month && <p>הוצאות לפי קטגוריה · {formatMonthLabel(month)}{partial && ' · סיכום חלקי'}</p>}
       </div></div>
       {loading ? <Skeleton variant="rectangular" height={190} /> : failed ? (
         <div className="finance-retry"><p role="status">לא ניתן לטעון את פירוט החודש.</p><button type="button" className="finance-action" onClick={onRetry}>נסו שוב</button></div>
@@ -38,10 +39,10 @@ export default function MonthlyCategories({ month, overview, loading, failed, on
                 <li key={item.name}>
                   <button type="button" onClick={() => onCategory(item.name, month)}>
                     <span className="finance-category-icon" aria-hidden="true">{get_icon(item.name)}</span>
-                    <span className="finance-category-name">{item.name}<span className="finance-rank-track" aria-hidden="true"><i style={{ width: `${share * 100}%` }} /></span></span>
+                    <span className="finance-category-name">{item.name}{!partial && <span className="finance-rank-track" aria-hidden="true"><i style={{ width: `${share * 100}%` }} /></span>}</span>
                     <span className="finance-category-value">
                       <strong><bdi dir="ltr">{formatCurrency(item.expenses)}</bdi></strong>
-                      <small>{item.expenses < 0 ? 'זיכוי נטו' : <bdi dir="ltr">{(share * 100).toLocaleString('he-IL', { maximumFractionDigits: 1 })}%</bdi>}</small>
+                      <small>{partial ? null : item.expenses < 0 ? 'זיכוי נטו' : <bdi dir="ltr">{(share * 100).toLocaleString('he-IL', { maximumFractionDigits: 1 })}%</bdi>}</small>
                     </span>
                     <ArrowLeft size={14} aria-hidden="true" />
                   </button>

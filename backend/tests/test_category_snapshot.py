@@ -408,12 +408,8 @@ async def test_mixed_cc_and_bank_rows_consistent_across_widgets(client):
 
 
 @pytest.mark.asyncio
-async def test_cc_payment_dedup_still_runs_after_billing_date_backfill(client):
-    """Regression: the backfill of תאריך_חיוב→תאריך for bank rows must
-    happen AFTER the cc-payment dedup, so the dedup can still identify
-    bank rows by .isna() and remove lump-sum card payments. Otherwise
-    a payment like 'ישראכרט חיוב' on the bank statement is kept
-    alongside the individual card charges, double-counting expenses."""
+async def test_legacy_card_settlement_is_visible_and_marked_unresolved(client):
+    """Legacy untagged detail does not authorize suppressing a source row."""
     transactions = [
         # Three individual CC charges
         {"תאריך": "2026-04-10", "תאריך_חיוב": "2026-05-15", "סכום": -1000, "סכום_מוחלט": 1000, "תיאור": "store a", "קטגוריה": "מזון וצריכה", "חודש": "04/2026"},
@@ -427,9 +423,8 @@ async def test_cc_payment_dedup_still_runs_after_billing_date_backfill(client):
     resp = await client.post("/api/restore-session", json={"transactions": transactions})
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    # The cc-payment row must have been removed
-    assert body["cc_payments_removed"] == 1, f"expected dedup to remove 1, got {body}"
-    assert body["transaction_count"] == 4
+    assert body["cc_payments_removed"] == 0
+    assert body["transaction_count"] == 5
 
 
 @pytest.mark.asyncio
@@ -468,13 +463,8 @@ async def test_bank_value_date_used_as_billing_date(client):
 
 
 @pytest.mark.asyncio
-async def test_cc_payment_dedup_works_when_bank_row_has_value_date(client):
-    """Regression for Codex P1 on PR #64: once a bank row gets its
-    value date populated as תאריך_חיוב, the previous isna() heuristic
-    can't tell it apart from a CC row. The new _is_bank_row marker
-    must still let restore-session strip the lump-sum 'ישראכרט חיוב'
-    bank-side payment when the corresponding individual CC charges
-    are imported from the CC file."""
+async def test_bank_value_date_keeps_visible_settlement_for_reconciliation(client):
+    """An explicit bank marker retains a settlement row even with a value date."""
     transactions = [
         # Individual CC charges (cc file)
         {"תאריך": "2026-04-10", "תאריך_חיוב": "2026-05-15", "סכום": -1000, "סכום_מוחלט": 1000, "תיאור": "store a", "קטגוריה": "מזון וצריכה", "חודש": "04/2026", "חודש_חיוב": "05/2026", "_is_bank_row": False},
@@ -489,14 +479,13 @@ async def test_cc_payment_dedup_works_when_bank_row_has_value_date(client):
     resp = await client.post("/api/restore-session", json={"transactions": transactions})
     assert resp.status_code == 200
     body = resp.json()
-    assert body["cc_payments_removed"] == 1, f"expected dedup to remove the 'ישראכרט חיוב' row, got {body}"
-    assert body["transaction_count"] == 3
+    assert body["cc_payments_removed"] == 0
+    assert body["transaction_count"] == 4
 
 
 @pytest.mark.asyncio
-async def test_cc_payment_dedup_keeps_positive_isracard_salary(client):
-    """A positive bank income row can contain a credit-card company name.
-    It must not be removed as a duplicate card payment."""
+async def test_issuer_settlement_tagging_keeps_positive_isracard_salary(client):
+    """A positive payment with an issuer name remains income."""
     transactions = [
         # Individual CC charge keeps the mixed bank+CC restore path active.
         {"תאריך": "2026-04-10", "תאריך_חיוב": "2026-05-15", "סכום": -100, "סכום_מוחלט": 100, "תיאור": "store a", "קטגוריה": "מזון וצריכה", "חודש": "04/2026", "חודש_חיוב": "05/2026", "_is_bank_row": False},
@@ -508,8 +497,8 @@ async def test_cc_payment_dedup_keeps_positive_isracard_salary(client):
     resp = await client.post("/api/restore-session", json={"transactions": transactions})
     assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert body["cc_payments_removed"] == 1, f"expected only the outbound card payment to be removed, got {body}"
-    assert body["transaction_count"] == 2
+    assert body["cc_payments_removed"] == 0
+    assert body["transaction_count"] == 3
 
     may = await client.get(
         "/api/charts/v2/month-overview",

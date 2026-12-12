@@ -75,3 +75,18 @@ def test_extract_tx_returns_none_when_no_date():
 
 def test_extract_tx_returns_none_without_amount():
     assert _extract_tx(['10/04/26', 'merchant'], in_domestic=False) is None
+
+
+def test_domestic_charge_with_leftmost_discount_annotation():
+    # The extra details column, to the left of the actual charge column,
+    # prints a line-level discount that contributes to the issuer's net bill.
+    tokens = ['05/04/26', 'אל', 'גצוה', 'המגודל', 'תונוש',
+              '240.00', '240.00', 'החנה', '12.50', '₪', 'תינכתב']
+    rec = _extract_tx(tokens, in_domestic=True)
+    assert rec is not None
+    assert rec['סכום חיוב'] == 227.50
+
+
+def test_domestic_annotation_with_unrelated_discount_text_is_not_applied():
+    tokens = ['05/04/26', 'אל', 'גצוה', 'החנה', 'תונוש', '36.00', '36.00']
+    assert _extract_tx(tokens, in_domestic=True)['סכום חיוב'] == 36.0

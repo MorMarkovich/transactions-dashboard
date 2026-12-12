@@ -17,6 +17,8 @@ from ..core.constants import (
     CATEGORY_MIGRATION, CATEGORY_PAIR_MIGRATION, migrate_category,
     FINANCING_CATEGORY, FINANCING_MOVEMENT_RULES,
 )
+from .settlement_reconciliation import excluded_settlement_mask
+from .source_identity import source_cycle, source_identity
 from .transaction_amounts import REFUND_PATTERN, detect_refunds, non_refund_credit_mask, refund_mask
 from .ai_categorizer import categorize_transactions
 from .category_rules import manual_rule_mask
@@ -158,9 +160,12 @@ def drop_neutral_financing(df: pd.DataFrame) -> pd.DataFrame:
     ledger, export, search and explicit category drill-downs); this is only
     for sum endpoints where counting both the original purchases and the
     loan's drawdown/repayments would double-count."""
-    if df.empty or 'קטגוריה' not in df.columns:
+    if df.empty:
         return df
-    return df[df['קטגוריה'].astype(str) != FINANCING_CATEGORY]
+    included = ~excluded_settlement_mask(df)
+    if 'קטגוריה' in df.columns:
+        included &= df['קטגוריה'].astype(str).ne(FINANCING_CATEGORY)
+    return df.loc[included]
 
 
 def apply_ai_tool_override(df: pd.DataFrame, desc_lower: Optional[pd.Series] = None) -> pd.DataFrame:
@@ -242,10 +247,8 @@ def keyword_hits(text: pd.Series, keyword: str) -> pd.Series:
 def txn_fingerprint(date, amount, desc) -> str:
     """Stable per-transaction key for single-transaction overrides.
 
-    Built from date + amount + description — the exact triple /restore-session
-    deduplicates on, so within a restored session the key is unique. Rows keep
-    the same key across restores (unlike the positional `id` column), which is
-    what lets a "רק העסקה הזו" reclassification survive cold starts.
+    Legacy hash built from date, amount and description. For collisions,
+    use the disambiguated keys computed from the entire session instead.
     """
     try:
         date_part = pd.Timestamp(date).strftime('%Y-%m-%d')
@@ -267,10 +270,17 @@ def compute_txn_keys(df: pd.DataFrame) -> pd.Series:
     dates = df['תאריך'] if 'תאריך' in df.columns else pd.Series('', index=df.index)
     amounts = df['סכום'] if 'סכום' in df.columns else pd.Series('', index=df.index)
     descs = df['תיאור'] if 'תיאור' in df.columns else pd.Series('', index=df.index)
-    return pd.Series(
-        [txn_fingerprint(d, a, s) for d, a, s in zip(dates, amounts, descs)],
-        index=df.index,
-    )
+    legacy = pd.Series([txn_fingerprint(d, a, s) for d, a, s in zip(dates, amounts, descs)], index=df.index)
+    duplicate = legacy.duplicated(keep=False)
+    if not duplicate.any():
+        return legacy
+    keys = legacy.copy()
+    for index, row in df.loc[duplicate].iterrows():
+        scope = repr((legacy.at[index], source_identity(row), source_cycle(row)))
+        keys.at[index] = hashlib.sha256(scope.encode('utf-8')).hexdigest()[:16]
+    # A legacy override must never apply across multiple rows. If even the
+    # source metadata does not distinguish them, neither gets an editable key.
+    return keys.mask(keys.duplicated(keep=False), None)
 
 
 def locked_mask(df: pd.DataFrame) -> pd.Series:
