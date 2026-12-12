@@ -212,7 +212,11 @@ export const transactionsApi = {
       category: category || null,
       subcategories: subcategories?.length ? subcategories : null,
     }, { signal });
-    return response.data.session_id || sessionId;
+    const scopedId = response.data?.session_id;
+    if (typeof scopedId !== 'string' || !scopedId.trim() || scopedId.trim() === sessionId) {
+      throw new Error('לא ניתן לטעון את הנתונים המסוננים.');
+    }
+    return scopedId.trim();
   },
 
   /**
@@ -719,7 +723,7 @@ export const transactionsApi = {
    * Income broken down by source (where it came from). Respects the scoped
    * session, so it follows the per-person filter.
    */
-  getIncomeAnalysis: async (sessionId: string, filters?: { month?: string; source?: string; category?: string }, signal?: AbortSignal): Promise<IncomeAnalysisData> => {
+  getIncomeAnalysis: async (sessionId: string, filters?: { date_type?: 'transaction' | 'billing'; month?: string; source?: string; category?: string }, signal?: AbortSignal): Promise<IncomeAnalysisData> => {
     const response = await api.get<IncomeAnalysisData>('/api/income-analysis', { params: { sessionId, ...filters }, signal });
     return response.data;
   },

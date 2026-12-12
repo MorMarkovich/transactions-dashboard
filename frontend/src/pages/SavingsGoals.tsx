@@ -210,8 +210,9 @@ export default function SavingsGoals() {
       setFormError('נא להזין שם ליעד')
       return
     }
-    if (!newTarget || Number(newTarget) <= 0) {
-      setFormError('נא להזין סכום יעד חיובי')
+    const targetCents = Math.round(Number(newTarget) * 100)
+    if (!Number.isSafeInteger(targetCents) || targetCents <= 0 || targetCents / 100 !== Number(newTarget)) {
+      setFormError('נא להזין סכום יעד חיובי עם עד שתי ספרות אחרי הנקודה')
       return
     }
     setFormError('')
@@ -253,21 +254,23 @@ export default function SavingsGoals() {
 
   const handleAddFunds = useCallback(
     (id: string) => {
-      const amount = Number(addFundsAmount)
-      if (!addFundsAmount.trim() || !Number.isFinite(amount) || amount <= 0) {
-        setFundsError('נא להזין סכום חיובי')
+      const amountCents = Math.round(Number(addFundsAmount) * 100)
+      if (!Number.isSafeInteger(amountCents) || amountCents <= 0 || amountCents / 100 !== Number(addFundsAmount)) {
+        setFundsError('נא להזין סכום חיובי עם עד שתי ספרות אחרי הנקודה')
         return
       }
       const goal = goals.find((g) => g.id === id)
       if (!goal) return
-      const remaining = goal.target_amount - goal.current_amount
-      if (amount > remaining) {
+      const currentCents = Math.round(goal.current_amount * 100)
+      const remainingCents = Math.round(goal.target_amount * 100) - currentCents
+      if (amountCents > remainingCents) {
+        const remaining = remainingCents / 100
         setFundsError(`נשארו רק ${formatCurrency(remaining)} ליעד - הסכום לא נוסף`)
         return
       }
       setFundsError('')
       const updated = goals.map((g) =>
-        g.id === id ? { ...g, current_amount: g.current_amount + amount } : g,
+        g.id === id ? { ...g, current_amount: (currentCents + amountCents) / 100 } : g,
       )
       if (!saveGoals(updated, ownerId)) {
         setFundsError('השמירה נכשלה - הסכום לא נוסף, נסה שוב')

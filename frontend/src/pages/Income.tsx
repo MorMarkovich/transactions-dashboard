@@ -17,15 +17,21 @@ import { useDashboardFilterSelection } from '../context/FilterContext'
 import type { IncomeAnalysisData, IncomeTransactionDetail, Transaction } from '../services/types'
 import { formatCurrency, formatDate, hebOwner } from '../utils/formatting'
 
+type IncomeBasis = 'billing' | 'transaction'
+
 export default function Income() {
+  const [basis,setBasis] = useState<IncomeBasis>(() => {
+    try { return sessionStorage.getItem('dash-date-type') === 'transaction' ? 'transaction' : 'billing' }
+    catch { return 'billing' }
+  })
   const scope = useDashboardFilterSelection()
   const [params] = useSearchParams()
   // A failed or slow owner change must not expose the previous owner's
   // results, available sources or expanded transaction under the new name.
-  return <IncomeView key={JSON.stringify([params.get('session_id'), scope])} />
+  return <IncomeView key={JSON.stringify([params.get('session_id'), scope])} basis={basis} setBasis={setBasis} />
 }
 
-function IncomeView() {
+function IncomeView({basis,setBasis}: {basis:IncomeBasis; setBasis:(basis:IncomeBasis)=>void}) {
   const { owner, category: dashboardCategory, subcategories } = useDashboardFilterSelection()
   const [params] = useSearchParams(); const sessionId = params.get('session_id')
   const categoryColor = useCategoryColor()
@@ -54,7 +60,7 @@ function IncomeView() {
           : sessionId
         if (signal.aborted) return
         const next = await transactionsApi.getIncomeAnalysis(scoped, {
-          month: month || undefined, source: source || undefined, category: category || undefined,
+          date_type: basis, month: month || undefined, source: source || undefined, category: category || undefined,
         }, signal)
         if (!signal.aborted) setData(next)
       } catch {
@@ -65,7 +71,7 @@ function IncomeView() {
     }
     void load()
     return () => controller.abort()
-  }, [sessionId, month, source, category, reloadTick, owner, dashboardCategory, subcategories])
+  }, [sessionId, basis, month, source, category, reloadTick, owner, dashboardCategory, subcategories])
   // The backend narrows its option lists to the current selection; keep every
   // option ever seen so the user can switch straight to another source/month.
   const [facets,setFacets]=useState<{months:string[];sources:string[];categories:string[]}>({months:[],sources:[],categories:[]})
@@ -76,12 +82,32 @@ function IncomeView() {
   useEffect(() => {
     if (selectedId !== null && !visible.some(item => item.id === selectedId)) setSelectedId(null)
   }, [selectedId, visible])
+  const basisLabel = basis === 'billing' ? 'חודש חיוב' : 'חודש עסקה'
+  function changeBasis(next: IncomeBasis) {
+    if (next === basis) return
+    // A failed basis switch must not put the previous grouping under a new label.
+    setData(null)
+    setLoading(true)
+    setMonth('')
+    setFacets(previous => ({ ...previous, months: [] }))
+    setSelectedId(null)
+    setEditTransaction(null)
+    setBasis(next)
+  }
+
   const months = data?.months ?? []
   const sources = data?.sources ?? []
 
   return (
     <div className="income-page" dir="rtl">
       <PageHeader title="הכנסות" subtitle="מקורות הכנסה, מגמות לאורך זמן ופירוט לפי עסקה" icon={Wallet} actions={(owners.length>1 || owner) && <OwnerSwitch owners={owners}/>} />
+      {sessionId && <>
+        <div className="view-pills income-types" role="group" aria-label="שיוך הכנסות לחודשים">
+          <button type="button" aria-pressed={basis === 'billing'} onClick={() => changeBasis('billing')}>לפי חודש חיוב</button>
+          <button type="button" aria-pressed={basis === 'transaction'} onClick={() => changeBasis('transaction')}>לפי חודש עסקה</button>
+        </div>
+        <p>הסיכום והסינון לפי {basisLabel}. ברשימה מופיעים תאריך העסקה והחודש שאליו שויכה ההכנסה.</p>
+      </>}
       {!sessionId ? (
         <EmptyState icon="💰" title="אין נתונים להצגה" text="טענו עסקאות כדי לעקוב אחרי ההכנסות" />
       ) : loading && !data ? (
@@ -103,8 +129,9 @@ function IncomeView() {
               <button type="button" onClick={() => setReloadTick(n => n + 1)}>נסו שוב</button>
             </div>
           )}
+          {!!data?.possible_salary_repeats && <p role="status">יש חשש לכפל משכורות. הסכום כולל את כל הרשומות שנקלטו, ללא הסרת כפילויות אפשריות.</p>}
           <WorkspaceMetrics label="סיכום הכנסות" metrics={[
-            { label: 'סה״כ הכנסות', value: formatCurrency(data?.total ?? 0), icon: Wallet, tone: 'positive' },
+            { label: data?.possible_salary_repeats ? 'הכנסות שנקלטו' : 'סה״כ הכנסות', value: formatCurrency(data?.total ?? 0), icon: Wallet, tone: 'positive' },
             { label: 'מספר הכנסות', value: data?.count ?? 0, icon: Hash },
             { label: 'ממוצע להכנסה', value: formatCurrency(data?.average ?? 0), icon: TrendingUp },
             { label: 'חודשים פעילים', value: months.length, icon: CalendarDays },
@@ -137,6 +164,7 @@ function IncomeView() {
               </div>
             </label>
           </section>
+          {search && <p role="status">החיפוש חל על הרשימה בלבד · {visible.length} תוצאות · <bdi dir="ltr">{formatCurrency(visible.reduce((sum, x) => sum + Math.round(x.amount * 100), 0) / 100)}</bdi></p>}
           {data && data.count === 0 ? (
             <EmptyState icon="💰" title="אין הכנסות בסינון הזה" text="נסו לשנות את החודש, המקור או הקטגוריה" />
           ) : (
@@ -174,7 +202,7 @@ function IncomeView() {
                 ) : (
                   <div className="income-table-wrap" tabIndex={0} role="region" aria-label="רשימת הכנסות">
                     <table>
-                      <thead><tr><th>תאריך</th><th>מקור</th><th>קטגוריה</th><th>חשבון</th><th>סכום</th><th>פרטים</th></tr></thead>
+                      <thead><tr><th>תאריך עסקה ושיוך</th><th>מקור</th><th>קטגוריה</th><th>חשבון</th><th>סכום</th><th>פרטים</th></tr></thead>
                       <tbody>
                         {visible.map(item => {
                           const expanded = selectedId === item.id
@@ -182,7 +210,10 @@ function IncomeView() {
                           return (
                             <Fragment key={item.id}>
                               <tr onClick={toggleDetails} className={expanded ? 'selected' : ''}>
-                                <td>{formatDate(item.date)}</td>
+                                <td>
+                                  <bdi dir="ltr">{formatDate(item.date)}</bdi>
+                                  {item.month && <div><small>{basisLabel} <bdi dir="ltr">{item.month}</bdi></small></div>}
+                                </td>
                                 <td><strong><bdi>{item.source}</bdi></strong></td>
                                 <td>{item.category || 'ללא קטגוריה'}</td>
                                 <td><bdi>{hebOwner(item.account)}</bdi></td>
@@ -204,7 +235,7 @@ function IncomeView() {
                                 <tr className="income-detail-row">
                                   <td colSpan={6}>
                                     <div className="income-detail" id="income-detail">
-                                      <div><CalendarDays aria-hidden="true" /><span>תאריך</span><strong>{formatDate(item.date)}</strong></div>
+                                      <div><CalendarDays aria-hidden="true" /><span>תאריך עסקה</span><strong>{formatDate(item.date)}</strong></div>
                                       <div><Building2 aria-hidden="true" /><span>מקור / חשבון</span><strong><bdi>{hebOwner(item.source)}</bdi> · <bdi>{hebOwner(item.account)}</bdi></strong></div>
                                       <div><Tag aria-hidden="true" /><span>סיווג</span><strong>{[item.category, item.subcategory].filter(Boolean).join(' / ') || 'לא סווג'}</strong></div>
                                       <div><Wallet aria-hidden="true" /><span>סכום</span><strong><bdi dir="ltr">{formatCurrency(item.amount)}</bdi></strong></div>

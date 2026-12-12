@@ -175,6 +175,10 @@ def test_filtered_scope_does_not_hide_partial_state_or_expose_joint_amount():
             assert c.get('/api/transactions', params=p).json()['spending_partial']
             chart = c.get('/api/charts/v2/monthly', params={**p, 'include_income': True}).json()['months']
             assert chart[0]['spending_partial']
+            for endpoint in ('metrics', 'merchants'):
+                data = c.get('/api/' + endpoint, params=p).json()
+                assert data['spending_partial']
+                assert 'settlements' not in data and 'imported_bank_outflow' not in data
             summary = load_workbook(BytesIO(c.get('/api/export', params=p).content))['פירוט לפי קטגוריה']
             assert summary['C1'].value == 'הוצאות (סיכום חלקי)'
             assert 100 not in [cell for r in summary.values for cell in r]
@@ -286,5 +290,27 @@ def test_card_issuer_alias_does_not_double_count_a_bank_debit():
             assert data['settlements']['unresolved_cents'] == 10000
             assert data['settlement_comparisons'][0]['detail_cents'] == 10222
             assert c.get('/api/card-statements', params=p).json()['cycles'][0]['issuer'] == 'כאל'
+        finally:
+            _remove_session(sid)
+
+
+def test_empty_or_unrelated_scope_never_reports_another_owners_partial_months():
+    rows = [row('2026-04-29', 'Example purchase', -80, bill='2026-05-04', provider='isracard'),
+            row('2026-05-04', 'ישראכרט חיוב', -100, bank=True, provider='bank', source='Bank A', owner='joint'),
+            row('2026-06-29', 'Other purchase', -11, bill='2026-06-29', owner='Other')]
+    with TestClient(app) as client:
+        sid = client.post('/api/restore-session', json={'transactions': rows}).json()['session_id']
+        try:
+            for owner, expected in [('Absent', []), ('Other', [dict(month='06/2026', amount=11, income=0)])]:
+                scoped = client.post('/api/session/scope', json=dict(session_id=sid, owner=owner)).json()['session_id']
+                try:
+                    for basis in ('billing', 'transaction'):
+                        params = dict(sessionId=scoped, date_type=basis, include_income=True)
+                        monthly = client.get('/api/charts/v2/monthly', params=params).json()
+                        assert monthly['months'] == expected
+                    for endpoint in ('metrics', 'merchants'):
+                        assert not client.get('/api/' + endpoint, params=params).json().get('spending_partial')
+                finally:
+                    _remove_session(scoped)
         finally:
             _remove_session(sid)

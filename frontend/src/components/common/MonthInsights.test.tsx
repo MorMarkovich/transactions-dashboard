@@ -43,3 +43,22 @@ it('avoids a fake monthly delta across a gap or a missing statement', () => {
   rerender(<MonthlyHistory months={[...entries,{month:'12/2023',amount:10,income:100}]}/>)
   expect(screen.getByText(/שינוי בהוצאות/)).toHaveTextContent(/-.*20\.00/)
 })
+
+it('only compares complete periods and preserves missing values instead of rendering zero', () => {
+  const entries = [{month:'11/2023',amount:40,income:110},{month:'12/2023',amount:30,income:60,possible_debit_repeats:1, possible_salary_repeats:1}]
+  const {rerender} = render(<MonthlyHistory months={entries}/>)
+  expect(screen.queryByText(/שינוי בהוצאות/)).toBeNull()
+  expect(screen.getByText(/כפל משכורות/)).toBeVisible()
+  expect(screen.getByText(/כפל חיובים/)).toBeVisible()
+  expect(screen.getByRole('button',{pressed:true})).not.toHaveTextContent(/נטו/)
+  rerender(<MonthlyHistory months={[entries[0],{month:'12/2023',amount:Number.NaN,income:0}]}/>)
+  expect(screen.queryByText(/שינוי בהוצאות/)).toBeNull()
+  expect(screen.getByRole('button',{pressed:true})).toHaveTextContent(/חסר נתון/)
+  expect(document.body.textContent).not.toContain('NaN')
+})
+
+it('keeps the two complete months comparable alongside a third partial month', () => {
+  const {container}=render(<MonthDifference basis="billing" data={{...data,months:[...months,'01/2024'],partial_months:['01/2024']}}/>)
+  expect(container.querySelector('strong')).toHaveTextContent(/-.*0\.15/)
+  expect(screen.getAllByRole('option')).toHaveLength(4)
+})

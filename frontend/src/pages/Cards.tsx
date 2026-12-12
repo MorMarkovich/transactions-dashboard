@@ -81,7 +81,11 @@ function Statements({ data }: { data: CardStatements }) {
   const cycles = data.cycles.filter(c => !selected || c.owner === selected)
   const months = [...new Set(cycles.map(c => period(c.billing_date)))]
   const { state } = useLocation()
-  const [chosen, setChosen] = useState<string>(() => state?.month || sessionStorage.getItem('dash-month') || '')
+  const [chosen, setChosen] = useState<string>(() => {
+    if (state?.month) return state.month
+    const latest = data.cycles.length ? period(data.cycles[0].billing_date) : ''
+    try { return sessionStorage.getItem('dash-month') || latest } catch { return latest }
+  })
   const month = months.includes(chosen) ? chosen : months[0]
   const index = months.indexOf(month)
   const [selection, setSelection] = useState<string>(() => state?.cycle || '')
@@ -104,6 +108,7 @@ function Statements({ data }: { data: CardStatements }) {
           <button type="button" aria-label="חודש חיוב הבא" disabled={index === 0} onClick={() => changeMonth(months[index - 1])}><ChevronLeft size={18}/></button>
         </div>} />
       <OwnerSwitch owners={data.cycles.map(c => c.owner)} />
+      {chosen && month && month !== chosen && <p role="status">אין פירוט אשראי לסינון שנבחר בחודש {formatMonthLabel(chosen)}. מוצג החודש האחרון עם פירוט, {formatMonthLabel(month)}.</p>}
       {(category || subcategories.length > 0) && <p>מסך האשראי מציג את כל הקטגוריות כדי לשמור על סכום המחזור.</p>}
       {(data.skipped > 0 || data.pending > 0) && <p>מחוץ לתצוגה לכל הבעלים · {data.pending} ממתינות לאישור · {data.skipped} ללא תאריך חיוב או סכום תקין בשקלים</p>}
       {cycle ? <>

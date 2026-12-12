@@ -110,3 +110,15 @@ describe('SavingsGoals delete confirmation (R9)', () => {
     expect(JSON.parse(localStorage.getItem(KEY) || '[]')).toHaveLength(0)
   })
 })
+
+it('accepts the exact final agora after a fractional deposit', async () => {
+  renderPage()
+  const user = await createGoal('בדיקה', '0.30')
+  for (const amount of ['0.10', '0.20']) {
+    await user.click(screen.getByRole('button', { name: /הוסף כסף/ }))
+    await user.type(screen.getByPlaceholderText('סכום'), amount)
+    await user.click(screen.getByTitle('אישור'))
+    expect(screen.queryByRole('alert')).toBeNull()
+  }
+  expect(JSON.parse(localStorage.getItem(KEY) || '[]')[0].current_amount).toBe(0.30)
+})

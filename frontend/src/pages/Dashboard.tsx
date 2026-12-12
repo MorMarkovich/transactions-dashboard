@@ -93,8 +93,7 @@ export default function Dashboard() {
   const [velocity, setVelocity] = useState<SpendingVelocityData | null>(null)
   const [anomalies, setAnomalies] = useState<AnomalyItem[]>([])
   const [monthOverview, setMonthOverview] = useState<MonthOverviewData | null>(null)
-  const [categorySnapshot, setCategorySnapshot] = useState<CategorySnapshotData | null>(null)
-  const [snapshotLoading, setSnapshotLoading] = useState(false)
+  const [snapshotResult, setSnapshotResult] = useState<{ key: string, data: CategorySnapshotData | null } | null>(null)
   const [categoryCatalog, setCategoryCatalog] = useState<CategoryCatalog | null>(null)
   const [managerOpen, setManagerOpen] = useState(false)
   // User-created category / subcategory names (persisted in localStorage so they
@@ -131,9 +130,17 @@ export default function Dashboard() {
   // View state (selected month / date-type / person) survives data refreshes,
   // page switches and session rebuilds — an edit must never bounce the user
   // from the month they were looking at back to the latest one.
-  const [selectedMonth, setSelectedMonth] = useState<string | null>(
+  const [selectedMonth, setMonth] = useState<string | null>(
     () => sessionStorage.getItem('dash-month'),
   )
+  // Remember explicit choices across scopes, even if one person has no rows that month.
+  const preferredMonth = useRef(selectedMonth)
+  const [missingMonth, setMissingMonth] = useState<string | null>(null)
+  function setSelectedMonth(month: string) {
+    preferredMonth.current = month
+    setMissingMonth(null)
+    setMonth(month)
+  }
   const [dateType, setDateType] = useState<'transaction' | 'billing'>(
     () => (sessionStorage.getItem('dash-date-type') === 'transaction' ? 'transaction' : 'billing'),
   )
@@ -169,7 +176,6 @@ export default function Dashboard() {
       document.removeEventListener('visibilitychange', refreshAtDayBoundary)
     }
   }, [calendarDay, sessionId])
-  const [snapshotError, setSnapshotError] = useState(false)
   const [snapshotRetry, setSnapshotRetry] = useState(0)
   // Bumping this forces every data-fetch effect to re-run; used after a
   // manual category override so all widgets reflect the new classification.
@@ -179,7 +185,7 @@ export default function Dashboard() {
   const [loadedScope, setLoadedScope] = useState<string | null>(null)
   const scopeLoading = loadedScope !== scopeKey
   const monthOverviewLoading = Boolean(selectedMonth && (scopeLoading || loadedOverview !== overviewKey))
-  const activeOverview = monthOverviewLoading ? null : monthOverview
+  const activeOverview = !selectedMonth || monthOverviewLoading ? null : monthOverview
 
   // The AI fallback runs in the background after restore (see Layout);
   // when it resolves merchants, refetch so the widgets pick up the new
@@ -509,10 +515,19 @@ export default function Dashboard() {
         if (signal.aborted) return
 
         setMetrics(nextMetrics)
-        setMonthlyData(monthly)
+        const seen = new Set<string>()
+        const months = monthly.months.filter(({ month }) => {
+          if (!/^(0[1-9]|1[0-2])\/\d{4}$/.test(month) || seen.has(month)) return false
+          seen.add(month)
+          return true
+        })
+        setMonthlyData({ ...monthly, months })
         setLoadedScope(scopeKey)
-        const focusedView = Boolean(selectedOwner || category || subcategories.length)
-        setSelectedMonth(previous => focusedView && previous ? previous : defaultMonth(monthly.months.map(item => item.month), previous))
+        const requested = preferredMonth.current
+        const next = defaultMonth([...seen], requested)
+        setMissingMonth(requested && next && requested !== next ? requested : null)
+        setMonth(next)
+        preferredMonth.current ??= next
         recoveryAttempts.current = 0
 
         // Secondary analytics cannot delay or block the monthly overview.
@@ -552,6 +567,7 @@ export default function Dashboard() {
     const controller = new AbortController()
 
     const fetchOverview = async () => {
+      setLoadedOverview(null)
       setMonthOverview(null)
       setMonthOverviewError(false)
       try {
@@ -570,55 +586,39 @@ export default function Dashboard() {
   }, [sessionId, selectedMonth, dateType, refreshKey, selectedOwner, category, subcategories, overviewKey, loadedScope, scopeKey])
 
   // ── Derived data ───────────────────────────────────────────────────
-  // List of months to show in selector (last 12 months)
-  const availableMonths = useMemo(() => {
-    if (!monthlyData?.months) return []
-    const seen = new Set<string>()
-    const recent = [...monthlyData.months].reverse().filter((m) => {
-      const key = formatMonthLabel(m.month)
-      if (seen.has(key)) return false
-      seen.add(key)
-      return true
-    }).slice(0, 12)
-    if (selectedMonth && !recent.some(item => item.month === selectedMonth)) {
-      const byDate = (month: string) => `${month.slice(3)}${month.slice(0, 2)}`
-      return [...recent, { month: selectedMonth, amount: 0 }]
-        .sort((first, second) => byDate(second.month).localeCompare(byDate(first.month)))
-    }
-    return recent
-  }, [monthlyData, selectedMonth])
+  const availableMonths = useMemo(() => [...(monthlyData?.months ?? [])].reverse(), [monthlyData])
 
   const selectedMonthIndex = availableMonths.findIndex(item => item.month === selectedMonth)
   const earlierMonth = selectedMonthIndex >= 0 ? availableMonths[selectedMonthIndex + 1]?.month : undefined
   const laterMonth = selectedMonthIndex > 0 ? availableMonths[selectedMonthIndex - 1]?.month : undefined
   const hasActiveFilters = Boolean(selectedOwner || category || subcategories.length || dateType !== 'billing')
-  // ── Sync category snapshot month with selectedMonth ──
+  // Only expose a result for the current owner, period and filters.
+  const snapshotKey = JSON.stringify([scopeKey, selectedMonth, snapshotMonthFrom, snapshotMonthTo, snapshotRetry])
+  const snapshotReady = !scopeLoading && !!selectedMonth && snapshotResult?.key === snapshotKey
+  const categorySnapshot = snapshotReady ? snapshotResult.data : null
+  const snapshotError = snapshotReady && !categorySnapshot
+  const snapshotLoading = !!selectedMonth && !snapshotReady
   useEffect(() => {
-    if (selectedMonth) {
-      setSnapshotMonthFrom(selectedMonth)
-      setSnapshotMonthTo(selectedMonth)
-    }
+    setSnapshotMonthFrom(selectedMonth ?? '')
+    setSnapshotMonthTo(selectedMonth ?? '')
   }, [selectedMonth])
 
-  // ── Fetch category snapshot when month range or date type changes ──
   useEffect(() => {
-    if (!sessionId) return
+    if (!sessionId || !selectedMonth || scopeLoading) return
     const controller = new AbortController()
-    setSnapshotLoading(true)
     transactionsApi.scopeSession(sessionId, selectedOwner, controller.signal, category, subcategories)
       .then((sid) => transactionsApi.getCategorySnapshot(
         sid, controller.signal,
         snapshotMonthFrom || undefined, snapshotMonthTo || undefined, dateType,
       ))
-      .then((data) => {
-        if (controller.signal.aborted) return
-        setCategorySnapshot(data)
-        setSnapshotError(false)
+      .then(data => {
+        if (!controller.signal.aborted) setSnapshotResult({ key: snapshotKey, data })
       })
-      .catch(() => { if (!controller.signal.aborted) setSnapshotError(true) })
-      .finally(() => { if (!controller.signal.aborted) setSnapshotLoading(false) })
+      .catch(() => {
+        if (!controller.signal.aborted) setSnapshotResult({ key: snapshotKey, data: null })
+      })
     return () => controller.abort()
-  }, [sessionId, snapshotMonthFrom, snapshotMonthTo, dateType, refreshKey, selectedOwner, category, subcategories, snapshotRetry])
+  }, [sessionId, selectedMonth, scopeLoading, snapshotMonthFrom, snapshotMonthTo, dateType, selectedOwner, category, subcategories, snapshotKey])
 
   // ── Fetch the category/subcategory catalog (seeded names + everything in
   // use in this session, so a subcategory created once stays pickable) ──
@@ -893,6 +893,11 @@ export default function Dashboard() {
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', padding: 'var(--space-2xl)', textAlign: 'center' }}>
         <p role="alert" style={{ color: 'var(--danger)', fontSize: '1rem', fontWeight: 600, marginBottom: 'var(--space-md)' }}>{error}</p>
         <Button variant="secondary" icon={<RefreshCw size={16} />} onClick={() => setRefreshKey(value => value + 1)}>נסו שוב</Button>
+        {hasActiveFilters && <Button variant="secondary" onClick={() => {
+          setDateType('billing')
+          setSelectedOwner(null)
+          clearFilters()
+        }}>איפוס מסננים</Button>}
       </div>
     )
   }
@@ -960,6 +965,9 @@ export default function Dashboard() {
       </details>
       </div></div>
 
+      {missingMonth && selectedMonth && !scopeLoading && <p role="status" className="finance-muted">
+        אין נתונים עבור {formatMonthLabel(missingMonth)} בסינון הזה. מוצג {formatMonthLabel(selectedMonth)}.
+      </p>}
       <MonthlyPulse userId={user?.id || 'guest'} sessionId={sessionId} month={selectedMonth}
         overview={activeOverview} loading={monthOverviewLoading} dateType={dateType} owner={selectedOwner}
         category={category} subcategories={subcategories} refreshKey={refreshKey} calendarDay={calendarDay}
@@ -972,21 +980,22 @@ export default function Dashboard() {
         }} />
 
       <div className="finance-analytics">
-        <ActivityFeed key={overviewKey} sessionId={sessionId} month={selectedMonth} owner={selectedOwner}
+        <ActivityFeed key={overviewKey} sessionId={sessionId} month={scopeLoading ? null : selectedMonth} owner={selectedOwner}
           dateType={dateType} category={category} subcategories={subcategories} onOpen={setDrawerTransaction}
           onAll={() => { if (selectedMonth) navigate({ pathname: '/transactions', search: createSearchParams({ session_id: sessionId, month: selectedMonth, date_type: dateType }).toString() }) }} />
-        <MonthlyCategories key={selectedMonth ?? ''} month={selectedMonth} overview={activeOverview}
-          loading={monthOverviewLoading} failed={monthOverviewError && !monthOverviewLoading}
+        <MonthlyCategories key={`categories:${overviewKey}`} month={selectedMonth} overview={activeOverview}
+          loading={monthOverviewLoading} failed={!!selectedMonth && monthOverviewError && !monthOverviewLoading}
           onRetry={() => setOverviewRetry(value => value + 1)} onCategory={handleCategoryCardClick} />
       </div>
 
       {import.meta.env.VITE_PENDING_APPROVALS === 'true' && user && !isSampleActive() &&
         <PendingApprovals key={user.id} userId={user.id} refreshKey={refreshKey} />}
 
-      {(categorySnapshot || snapshotError) && (
+      {(categorySnapshot || snapshotError || snapshotLoading) && (
         <details className="finance-secondary">
           <summary><strong>ניתוח קטגוריות וניהול סיווגים</strong><ChevronDown size={17} aria-hidden="true" /></summary>
-      {snapshotError && !categorySnapshot && (
+      {snapshotLoading && <p className="snapshot-status" role="status">טוען סיכום הוצאות…</p>}
+      {snapshotError && (
         <div style={{ marginTop: 'var(--space-lg)' }}>
           <div className="section-header-v2">
             <Grid3X3 size={18} />
@@ -1249,19 +1258,12 @@ export default function Dashboard() {
             </div>
           )}
 
-          {snapshotLoading && <p className="snapshot-status" role="status">טוען סיכום הוצאות…</p>}
-          {snapshotError && !snapshotLoading && (
-            <p className="snapshot-status" role="alert">
-              לא ניתן לטעון את סיכום הקטגוריות כרגע.{' '}
-              <button type="button" onClick={() => setSnapshotRetry(n => n + 1)}>נסו שוב</button>
-            </p>
-          )}
-          {!snapshotError && !snapshotLoading && sortedSnapshotCategories.length === 0 && (
+          {sortedSnapshotCategories.length === 0 && (
             <p className="snapshot-status" role="status">אין הוצאות התואמות לסינון.</p>
           )}
 
           {/* ─── Results summary ─── */}
-          <div hidden={snapshotError && !snapshotLoading} className="snapshot-results-summary" style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+          <div className="snapshot-results-summary" style={{ fontSize: '0.6875rem', color: 'var(--text-muted)', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
             <span>
               {sortedSnapshotCategories.length === categorySnapshot.categories.length
                 ? `${categorySnapshot.categories.length} קטגוריות · ${categorySnapshot.total_count === 1 ? 'עסקה אחת' : `${categorySnapshot.total_count} עסקאות`}`
@@ -1278,7 +1280,7 @@ export default function Dashboard() {
           </div>
 
           {/* ─── Category cards grid ─── */}
-          <div className="dashboard-category-grid" aria-busy={snapshotLoading} inert={snapshotLoading} hidden={snapshotError && !snapshotLoading} style={{
+          <div className="dashboard-category-grid" style={{
             display: 'grid',
             gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 320px), 1fr))',
             gap: 'var(--space-sm)',

@@ -112,3 +112,104 @@ it('hides all account comparison amounts on owner, category or transaction filte
     expect(screen.queryByText('פירוט לפי מועד חיוב')).toBeNull()
   }
 })
+
+describe('paired monthly chart', () => {
+  const data = [
+    { month: prior.month, amount: prior.total_expenses, income: prior.total_income },
+    { month: current.month, amount: current.total_expenses, income: current.total_income, spending_partial: true },
+  ]
+  const chartProps = { ...props, months: data, onSelect: vi.fn(), onCompare: vi.fn() }
+
+  it('keeps both amounts mounted through partial, loading, complete, failed and partial months', async () => {
+    const { rerender } = render(<MonthlyPulse {...chartProps} overview={unlinked}/>)
+    const panel = screen.getByRole('region', { name: 'הכנסות מול הוצאות' })
+    const month = screen.getByRole('button', { name: /אוקטובר.*הוצאות חלקיות.*₪200.00.*הכנסות.*₪500.00/ })
+    const other = screen.getByRole('button', { name: /ספטמבר.*₪100.00/ })
+    expect(panel.querySelectorAll('.finance-plot .finance-expense-marker')).toHaveLength(2)
+    expect(panel.querySelectorAll('.finance-plot .finance-income-marker')).toHaveLength(2)
+    expect(month.querySelector('.finance-expense-marker')).toHaveAttribute('data-warning', 'true')
+    expect(panel).toHaveTextContent('עמודות מפוספסות')
+    fireEvent.click(other.querySelector('.finance-income-marker')!)
+    expect(chartProps.onSelect).toHaveBeenCalledWith(prior.month)
+    rerender(<MonthlyPulse {...chartProps} month={prior.month} overview={unlinked} loading/>)
+    expect(other).toHaveAttribute('aria-pressed', 'true')
+    expect(month).toHaveAttribute('aria-pressed', 'false')
+    expect(screen.queryByText(/גובה הפער/)).toBeNull()
+    rerender(<MonthlyPulse {...chartProps} month={prior.month} overview={prior}/>)
+    expect(other).toBeInTheDocument()
+    expect(panel).toContainElement(month)
+    fireEvent.click(month.querySelector('.finance-expense-marker')!)
+    expect(chartProps.onSelect).toHaveBeenLastCalledWith(current.month)
+    rerender(<MonthlyPulse {...chartProps} overview={null}/>)
+    expect(month).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByText('נתוני החודש אינם זמינים.')).toBeVisible()
+    rerender(<MonthlyPulse {...chartProps} overview={unlinked}/>)
+    expect(month).toBeInTheDocument()
+    expect(screen.getByRole('region', { name: 'הכנסות מול הוצאות' })).toBe(panel)
+    expect(await screen.findByText(/ההשוואה לא מוצגת/)).toBeVisible()
+  })
+
+  it('keeps the series available if detail is malformed and avoids an empty message during scope loading', () => {
+    const { rerender } = render(<MonthlyPulse {...chartProps} months={[]} loading/>)
+    expect(screen.getByText(/טוענים את נתוני החודשים/)).toBeVisible()
+    expect(screen.queryByText(/אין פעילות חודשית/)).toBeNull()
+    rerender(<MonthlyPulse {...chartProps} overview={{ ...current, total_income: NaN }}/>)
+    expect(screen.getByText('נתוני החודש אינם זמינים.')).toBeVisible()
+    expect(screen.getByRole('button', { name: /אוקטובר.*₪500.00/ })).toBeVisible()
+    expect(screen.queryByText(/NaN/)).toBeNull()
+  })
+
+  it('does not turn flagged months into complete months when detail and series disagree', () => {
+    const { rerender } = render(<MonthlyPulse {...chartProps} />)
+    expect(screen.getByText('לא זמין: סיכום הוצאות חלקי')).toBeVisible()
+    expect(screen.queryByLabelText('הוצאות ביחס להכנסות')).toBeNull()
+    rerender(<MonthlyPulse {...chartProps} months={[{ ...data[1], spending_partial: false }]} overview={unlinked}/>)
+    expect(screen.getByRole('button', { name: /הוצאות חלקיות.*₪200.00/ })).toBeVisible()
+    expect(screen.queryByLabelText('הוצאות ביחס להכנסות')).toBeNull()
+  })
+
+  it('flags possible salary and debit duplicates independently without computing a misleading net', () => {
+    const months = [
+      { ...data[0], possible_debit_repeats: 2 },
+      { ...data[1], spending_partial: false, possible_salary_repeats: 1 },
+    ]
+    render(<MonthlyPulse {...chartProps} months={months}/>)
+    const pay = screen.getByRole('button', { name: /חשש לכפל משכורות/ })
+    const debit = screen.getByRole('button', { name: /חשש לכפל חיובים/ })
+    expect(debit.querySelector('.finance-expense-marker')).toHaveAttribute('data-warning')
+    expect(pay.querySelector('.finance-income-marker')).toHaveAttribute('data-warning')
+    expect(pay.querySelector('.finance-expense-marker')).not.toHaveAttribute('data-warning')
+    expect(screen.getByText('נדרשת בדיקת שכר')).toBeVisible()
+    expect(screen.queryByLabelText('הוצאות ביחס להכנסות')).toBeNull()
+    expect(screen.getByText(/ההשוואה לא מוצגת/)).toBeVisible()
+  })
+
+  it('shows zero, missing and net refunds distinctly, and discards the prior filter on an empty scope', () => {
+    const months = [
+      { month: prior.month, amount: -28.22, income: 0 },
+      { month: current.month, amount: 100 },
+    ]
+    const { rerender } = render(<MonthlyPulse {...chartProps} months={months} overview={null}/>)
+    const negative = screen.getByRole('button', { name: /הוצאות.*-₪28.22.*הכנסות.*₪0/ })
+    expect(negative.querySelector('.finance-expense-marker')).toHaveAttribute('data-direction', 'negative')
+    expect(negative.querySelector('.finance-income-marker')).toHaveTextContent('0')
+    const missing = screen.getByRole('button', { name: /הכנסות ללא נתון/ })
+    expect(missing.querySelector('.finance-income-marker')).toHaveTextContent('?')
+    rerender(<MonthlyPulse {...chartProps} owner="א" months={[]} overview={null}/>)
+    expect(screen.getByText(/אין פעילות חודשית/)).toBeVisible()
+    expect(negative).not.toBeInTheDocument()
+    expect(missing).not.toBeInTheDocument()
+  })
+
+  it('retains the ability to change month and return to bars if a trend has no verified points', () => {
+    const months = [{ ...data[1], possible_salary_repeats: 1 }]
+    render(<MonthlyPulse {...chartProps} months={months}/>)
+    fireEvent.click(screen.getByRole('button', { name: 'מגמה' }))
+    expect(screen.getByText(/אין מספיק נתונים להצגת המגמה/)).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'הכנסות' }))
+    fireEvent.click(screen.getByRole('button', { name: /אוקטובר.*חשש לכפל משכורות/ }))
+    expect(chartProps.onSelect).toHaveBeenCalledWith(current.month)
+    fireEvent.click(screen.getByRole('button', { name: 'עמודות' }))
+    expect(screen.getByRole('button', { name: /הוצאות חלקיות.*₪200.00/ })).toBeVisible()
+  })
+})

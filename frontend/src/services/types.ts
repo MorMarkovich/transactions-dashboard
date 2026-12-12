@@ -69,6 +69,7 @@ export interface SessionInfo {
 }
 
 export interface MetricsData {
+  spending_partial?: boolean;
   total_transactions: number;
   total_expenses: number;
   total_income: number;
@@ -162,7 +163,7 @@ export interface IncomeSourcesData {
 }
 
 export interface RawMonthlyData {
-  months: { month: string; amount: number; income?: number; spending_partial?: boolean }[];
+  months: { month: string; amount: number; income?: number; spending_partial?: boolean; possible_salary_repeats?: number; possible_debit_repeats?: number }[];
 }
 
 export interface RawWeekdayData {
@@ -175,6 +176,7 @@ export interface RawTrendData {
 
 // Merchants
 export interface MerchantData {
+  spending_partial?: boolean;
   merchants: {
     name: string;
     total: number;
@@ -476,4 +478,4 @@ export interface CategoryRule {
 }
 
 export interface IncomeTransactionDetail { transaction?:Transaction; id:number; date:string; source:string; amount:number; category:string; subcategory:string; account:string; notes:string; month:string }
-export interface IncomeAnalysisData { transactions:IncomeTransactionDetail[]; total:number; count:number; average:number; months:{name:string;value:number;count:number}[]; sources:{name:string;value:number;count:number}[]; categories:{name:string;value:number;count:number}[] }
+export interface IncomeAnalysisData { possible_salary_repeats?: number; transactions:IncomeTransactionDetail[]; total:number; count:number; average:number; months:{name:string;value:number;count:number}[]; sources:{name:string;value:number;count:number}[]; categories:{name:string;value:number;count:number}[] }

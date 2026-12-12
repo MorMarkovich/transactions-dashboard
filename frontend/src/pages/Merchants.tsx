@@ -81,6 +81,7 @@ export default function Merchants() {
 
   const [sort, setSort] = useState<'total'|'count'|'average'>('total')
   const [merchantCount, setMerchantCount] = useState<number>(8)
+  const [retry, setRetry] = useState(0)
   const [merchantData, setMerchantData] = useState<MerchantData | null>(null)
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -115,7 +116,7 @@ export default function Merchants() {
 
     fetchMerchants()
     return () => controller.abort()
-  }, [sessionId, merchantCount, owner, dashboardCategory, subcategories])
+  }, [sessionId, merchantCount, owner, dashboardCategory, subcategories, retry])
 
   // ── Computed summary stats ──────────────────────────────────────────
   const summaryStats = useMemo(() => {
@@ -146,7 +147,7 @@ export default function Merchants() {
 
   // ── Error ─────────────────────────────────────────────────────────────
   if (error) {
-    return <EmptyState icon="⚠️" title="שגיאה" text={error} />
+    return <EmptyState icon="⚠️" title="שגיאה" text={error} action={<button type="button" onClick={() => setRetry(n => n + 1)}>נסו שוב</button>} />
   }
 
   // ── No data ───────────────────────────────────────────────────────────
@@ -155,7 +156,7 @@ export default function Merchants() {
       <EmptyState
         icon="🏪"
         title="אין נתונים"
-        text="לא נמצאו בתי עסק בסינון הזה"
+        text={merchantData?.spending_partial ? 'פירוט ההוצאות חלקי. לא נמצאו בתי עסק בתנועות שנקלטו בסינון הזה.' : 'לא נמצאו בתי עסק בסינון הזה'}
         action={<ReportOwners key={sessionId} sessionId={sessionId}/>}
       />
     )
@@ -175,12 +176,13 @@ export default function Merchants() {
         {['כל התקופה', owner === 'joint' ? 'משותף' : owner || 'כל הבעלים', dashboardCategory, ...subcategories].filter(Boolean).join(' · ')}
       </p>
 
+      {merchantData.spending_partial && <p role="status">פירוט ההוצאות חלקי. הסכומים והדירוג מתייחסים לעסקאות שנקלטו בלבד.</p>}
       {summaryStats && (
         <WorkspaceMetrics label="סיכום בתי עסק" metrics={[
           { label: 'בתי עסק מובילים', value: summaryStats.uniqueCount, icon: Users },
           { label: 'סה"כ הוצאות (בתי העסק המוצגים)', value: formatCurrency(summaryStats.totalSpending), icon: DollarSign },
           {
-            label: 'הכי תדיר',
+            label: 'הכי תדיר מבין המוצגים',
             value: summaryStats.mostFrequent.name.replace(/ב(?=[A-Z])/g, 'ב-'),
             icon: Crown,
             detail: `${summaryStats.mostFrequent.count} תנועות`,

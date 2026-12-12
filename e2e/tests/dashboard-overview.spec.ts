@@ -53,7 +53,7 @@ async function openOverview(page: Page, withPace = false, withBankOutflow = fals
       case '/api/categories/catalog':
         return route.fulfill({ json: catalog })
       case '/api/session/scope':
-        return route.fulfill({ json: { session_id: 'overview-demo' } })
+        return route.fulfill({ json: { session_id: 'overview-demo::filtered' } })
       case '/api/charts/v2/monthly':
         expect(url.searchParams.get('include_income')).toBe('true')
         return route.fulfill({ json: { months: months.map(item => withBankOutflow && item.month === '10/2025' ? { ...item, spending_partial: true } : item) } })
@@ -307,8 +307,9 @@ test('bank-posted outflow stays separate from spending and shows its breakdown',
   const chart = page.getByRole('region', { name: 'הכנסות מול הוצאות' })
   const partialMonth = chart.getByRole('button', { name: /אוקטובר 2025.*הוצאות חלקיות/ })
   await expect(partialMonth).toBeVisible()
-  await expect(partialMonth.locator('.finance-expense-marker')).toHaveCount(0)
-  await expect(chart.getByText(/עמודת ההוצאות לא מוצגת בחודשים/)).toBeVisible()
+  await expect(partialMonth.locator('.finance-expense-marker')).toBeVisible()
+  await expect(partialMonth.locator('.finance-income-marker')).toBeVisible()
+  await expect(chart.getByText(/עמודות מפוספסות/)).toBeVisible()
   const bank = overview.getByText('חיובים שירדו בבנק לפי תאריך התנועה:', { exact: false })
   await expect(bank).toContainText('15,650.01')
   await bank.click()
@@ -418,4 +419,76 @@ test('keyboard and close controls dismiss only the active drawer and release the
   await expect(page.locator('.mobile-bottom-nav[inert], .orbit-topbar[inert]')).toHaveCount(0)
   await page.getByRole('group', { name: 'בחירת חודש בתרשים' }).getByRole('button', { name: /ספטמבר 2025/ }).click()
   await expect(page.locator('.finance-main-amount')).toContainText('11,780')
+})
+
+test('paired bars survive slow month changes, complete and partial periods and returning from trend', async ({ page }) => {
+  const errors: string[] = []
+  page.on('pageerror', e => errors.push(e.message))
+  await openOverview(page, false, true)
+  const amount = page.locator('.finance-main-amount')
+  await expect(amount).toContainText('13,725.00')
+  const plot = page.getByRole('group', { name: 'בחירת חודש בתרשים' })
+  const original = await plot.elementHandle()
+  const checkBars = async () => {
+    expect(await original?.evaluate(el => el.isConnected)).toBe(true)
+    const pairs = plot.getByRole('button')
+    await expect(pairs).toHaveCount(months.length)
+    expect(await pairs.evaluateAll(nodes => nodes.every(node =>
+      ['.finance-income-marker', '.finance-expense-marker'].every(selector => {
+        const bar = node.querySelector(selector)
+        if (!bar) return false
+        const box = bar.getBoundingClientRect()
+        return box.width > 1 && box.height > 1 && getComputedStyle(bar).visibility === 'visible'
+      })))).toBe(true)
+  }
+  await checkBars()
+  let release!: () => void
+  const delayed = new Promise<void>(resolve => { release = resolve })
+  await page.route('**/api/charts/v2/month-overview?**', async route => {
+    if (new URL(route.request().url()).searchParams.get('month') === '07/2025') await delayed
+    await route.fallback()
+  })
+  const choose = (name: RegExp) => plot.getByRole('button', { name }).click()
+  await choose(/ספטמבר 2025/)
+  await expect(amount).toContainText('11,780.00')
+  await checkBars()
+  const pending = page.waitForRequest(req => new URL(req.url()).searchParams.get('month') === '07/2025' && req.url().includes('month-overview'))
+  await choose(/יולי 2025/)
+  await pending
+  await checkBars()
+  await choose(/אוקטובר 2025/)
+  release()
+  await expect(amount).toContainText('13,725.00')
+  await checkBars()
+  await expect(page.locator('.activity-pane')).toHaveCount(1)
+  await expect(page.locator('.finance-categories')).toHaveCount(1)
+  const chart = page.getByRole('region', { name: 'הכנסות מול הוצאות' })
+  await chart.getByRole('button', { name: 'מגמה', exact: true }).click()
+  await chart.getByRole('button', { name: 'עמודות', exact: true }).click()
+  await expect(plot.locator('button[aria-pressed=true]')).toHaveAccessibleName(/אוקטובר 2025.*הוצאות חלקיות/)
+  expect(errors).toEqual([])
+})
+
+test('an unavailable owner month is explained, and a broken scope cannot display household totals', async ({ page }) => {
+  await openOverview(page)
+  const amount = page.locator('.finance-main-amount')
+  await expect(amount).toContainText('13,725.00')
+  const switcher = page.getByRole('group', { name: 'סינון לפי בעלים' })
+  await page.route('**/api/charts/v2/monthly?**', route => {
+    if (new URL(route.request().url()).searchParams.get('sessionId')?.includes('filtered')) {
+      return route.fulfill({ json: { months: [months[3]] } })
+    }
+    return route.fallback()
+  })
+  await switcher.getByRole('button', { name: 'שלי' }).click()
+  await expect(amount).toContainText('11,780.00')
+  await expect(page.getByText(/אין נתונים עבור אוקטובר 2025/)).toBeVisible()
+  await switcher.getByRole('button', { name: 'הכל' }).click()
+  await expect(amount).toContainText('13,725.00')
+  await page.route('**/api/session/scope', route => route.fulfill({ json: {} }))
+  await switcher.getByRole('button', { name: 'מור' }).click()
+  await expect(page.getByText('לא ניתן לטעון את הסקירה כרגע.')).toBeVisible()
+  await expect(amount).toHaveCount(0)
+  await page.getByRole('button', { name: 'איפוס מסננים' }).click()
+  await expect(amount).toContainText('13,725.00')
 })

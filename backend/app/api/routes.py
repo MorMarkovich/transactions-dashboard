@@ -37,7 +37,10 @@ from ..services.data_processor import (
     drop_neutral_financing, match_refunds,
 )
 from ..services.source_identity import restore_deduplication_key
-from ..services.statement_view import settlement_comparisons, spending_breakdown, statement_view
+from ..services.statement_view import (
+    possible_debit_repeats, possible_salary_repeats, settlement_comparisons,
+    spending_breakdown, statement_view,
+)
 from ..services.settlement_reconciliation import classify_settlements, imported_bank_outflows, reconciliation_totals
 from ..services.transaction_amounts import (
     SALARY_CATEGORY, detect_refunds, income_mask, refund_mask, salary_income_mask, spending_mask, spending_rows,
@@ -1361,8 +1364,9 @@ def get_session_files(sessionId: str = Query(...)):
 
     files = []
     for name, group in df.groupby('_source_file'):
-        expenses = spending_rows(group)
-        income = group.loc[income_mask(group)]
+        active = drop_neutral_financing(group)
+        expenses = spending_rows(active)
+        income = active.loc[income_mask(active)]
         date_from = None
         date_to = None
         if 'תאריך' in group.columns:
@@ -1450,9 +1454,10 @@ def get_session_info(sessionId: str = Query(...)):
             billing_date_from = _to_json_safe(valid_b.min())
             billing_date_to = _to_json_safe(valid_b.max())
 
-    # Expense / income split
-    expenses = spending_rows(df)
-    income = df.loc[income_mask(df)]
+    # Keep raw import counts, but use the same monetary rows as /metrics.
+    active = drop_neutral_financing(df)
+    expenses = spending_rows(active)
+    income = active.loc[income_mask(active)]
     total_expenses = round(_sanitize(float(expenses['_net_expense'].sum())), 2)
     total_income = round(_sanitize(float(income['סכום'].sum())), 2) if not income.empty else 0
 
@@ -1460,8 +1465,8 @@ def get_session_info(sessionId: str = Query(...)):
     categories = []
     if 'קטגוריה' in df.columns and 'סכום_מוחלט' in df.columns:
         cat_group = df.assign(
-            _net_expense=-df['סכום'].where(spending_mask(df), 0),
-            _income=df['סכום'].where(income_mask(df), 0),
+            _net_expense=expenses['_net_expense'].reindex(df.index, fill_value=0),
+            _income=income['סכום'].reindex(df.index, fill_value=0),
         ).groupby('קטגוריה').agg(
             count=('סכום', 'size'),
             expense_total=('_net_expense', 'sum'),
@@ -1476,11 +1481,7 @@ def get_session_info(sessionId: str = Query(...)):
                 "income_total": round(_sanitize(float(row['income_total'])), 2),
             })
 
-    # Months in data
-    months = []
-    if 'חודש' in df.columns:
-        # Chronological (year, month) order - lexical MM/YYYY sort breaks across years
-        months = sorted(df['חודש'].dropna().unique().tolist(), key=_month_key)
+    months = sorted(_month_series(df, 'transaction').dropna().unique().tolist(), key=_month_key)
 
     return {
         "total_rows": total,
@@ -1515,11 +1516,14 @@ def get_owners(sessionId: str = Query(...)):
 
 def _filter_owner(df: pd.DataFrame, owner: Optional[str]) -> pd.DataFrame:
     owner = (owner or '').strip()
-    if owner and owner.lower() != 'all' and owner != 'הכל' and '_owner' in df.columns:
-        if owner in ('joint', 'משותף'):
-            df = df[df['_owner'].astype(str).str.strip().isin(['joint', 'משותף'])]
+    if owner and owner.lower() != 'all' and owner != 'הכל':
+        if '_owner' not in df:
+            return df.iloc[0:0]
+        labels = df['_owner'].fillna('').astype(str).str.strip()
+        if owner.lower() in ('joint', 'משותף'):
+            df = df[labels.str.lower().isin(['joint', 'משותף'])]
         else:
-            df = df[df['_owner'].fillna('').astype(str).str.strip() == owner]
+            df = df[labels == owner]
     return df
 
 
@@ -1553,21 +1557,22 @@ def scope_session(body: ScopeSessionRequest):
     if not owner and not category and not subcategories:
         return {"session_id": base}
     df = source.copy()
-    # A filtered view may omit a bank debit while retaining related card rows.
-    # Carry period flags only, never amounts from outside the selected scope.
-    df.attrs['partial_spending_months'] = {
-        basis: sorted(_partial_spending_months(df, basis)) for basis in ('billing', 'transaction')
-    }
     df = _filter_owner(df, owner)
-    if category and 'קטגוריה' in df.columns:
-        df = df[df['קטגוריה'] == category]
-    if subcategories and 'קטגוריה_משנה' in df.columns:
-        df = df[df['קטגוריה_משנה'].fillna('').astype(str).isin(subcategories)]
+    if category:
+        df = df[df['קטגוריה'] == category] if 'קטגוריה' in df else df.iloc[0:0]
+    if subcategories:
+        df = df[df['קטגוריה_משנה'].isin(subcategories)] if 'קטגוריה_משנה' in df else df.iloc[0:0]
     # Opaque ids keep owner names out of request URLs and avoid collisions
     # between literal punctuation in labels and the filter delimiters.
     filters = _json.dumps([owner, category, sorted(subcategories)]).encode()
     scoped_id = f"{base}::{hashlib.sha256(filters).hexdigest()}"
     view = df.reset_index(drop=True)
+    # A filter can hide a debit but retain related card rows. Carry only
+    # warnings for periods represented in this view, never household amounts.
+    view.attrs['partial_spending_months'] = {
+        basis: sorted(_partial_spending_months(source, basis).intersection(_month_series(view, basis).dropna()))
+        for basis in ('billing', 'transaction')
+    }
     with _session_lock:
         _store_session(scoped_id, view)
         if base in SESSION_CUSTOM_CATS:
@@ -2009,6 +2014,7 @@ def get_metrics(sessionId: str = Query(...)):
         raise HTTPException(status_code=404, detail="Session not found")
     
     df = sessions[sessionId]
+    caveat = {"spending_partial": True} if _partial_spending_months(df, 'transaction') else {}
     df = drop_neutral_financing(df)
     expenses = spending_rows(df)
     income = df.loc[income_mask(df)]
@@ -2031,9 +2037,10 @@ def get_metrics(sessionId: str = Query(...)):
     has_billing_date = 'תאריך_חיוב' in df.columns and df['תאריך_חיוב'].notna().any()
 
     return {
+        **caveat,
         "total_transactions": int(total_transactions),
-        "total_expenses": _sanitize(float(total_expenses)),
-        "total_income": _sanitize(float(total_income)),
+        "total_expenses": round(_sanitize(float(total_expenses)), 2),
+        "total_income": round(_sanitize(float(total_income)), 2),
         "average_transaction": _sanitize(float(average_transaction)),
         "trend": trend,
         "has_billing_date": bool(has_billing_date),
@@ -2193,39 +2200,25 @@ def _month_series(df: pd.DataFrame, date_type: str) -> pd.Series:
     other; deriving the month ad-hoc from the raw date silently throws the shift
     away. Falls back to the raw date only for legacy rows missing those columns.
     """
-    def _dt_month(col: str) -> "pd.Series | None":
-        """MM/YYYY from a date column, or None when it isn't datetime."""
-        if col in df.columns and pd.api.types.is_datetime64_any_dtype(df[col]):
-            return df[col].dt.strftime('%m/%Y')
-        return None
-
+    # Resolve each row independently. Mixed imports can have a billing
+    # column even where bank rows carry only a transaction date.
+    columns = ['חודש', 'תאריך']
     if date_type == 'billing':
-        if 'חודש_חיוב' in df.columns:
-            s = df['חודש_חיוב'].astype('object')
-            billed = _dt_month('תאריך_חיוב')
-            if billed is not None:
-                s = s.where(s.notna() & (s != ''), billed)
-            # Rows without a billing date (bank rows — bank-sync only stamps
-            # תאריך_חיוב on card rows) fall back to the canonical חודש month
-            # instead of vanishing from every billing-basis view.
-            if 'חודש' in df.columns:
-                s = s.where(s.notna() & (s != ''), df['חודש'].astype('object'))
-            return s
-        billed = _dt_month('תאריך_חיוב')
-        if billed is not None:
-            if 'חודש' in df.columns:
-                return billed.where(billed.notna() & (billed != ''), df['חודש'].astype('object'))
-            return billed
-    if 'חודש' in df.columns:
-        s = df['חודש'].astype('object')
-        txn = _dt_month('תאריך')
-        if txn is not None:
-            s = s.where(s.notna() & (s != ''), txn)
-        return s
-    txn = _dt_month('תאריך')
-    if txn is not None:
-        return txn
-    return pd.Series(pd.NA, index=df.index, dtype='object')
+        columns = ['חודש_חיוב', 'תאריך_חיוב', *columns]
+    result = pd.Series(pd.NA, index=df.index, dtype='object')
+    for column in columns:
+        if column not in df:
+            continue
+        if column.startswith('תאריך'):
+            if not pd.api.types.is_datetime64_any_dtype(df[column]):
+                continue
+            values = df[column].dt.strftime('%m/%Y')
+        else:
+            values = df[column].astype('object').replace('', pd.NA)
+        result = result.where(result.notna(), values)
+        if result.notna().all():
+            break
+    return result
 
 
 def _month_key(m) -> tuple:
@@ -2312,6 +2305,16 @@ def get_donut_v2(sessionId: str = Query(...)):
 
 
 
+def _income_projection(df):
+    income = df.loc[income_mask(df)].copy()
+    # Normalize the view without rewriting saved amounts, labels or rules.
+    salary = salary_income_mask(income)
+    if salary.any():
+        income.loc[salary, 'קטגוריה'] = SALARY_CATEGORY
+        income.loc[salary, 'קטגוריה_משנה'] = ''
+    return income
+
+
 @router.get("/income-analysis")
 @_offload
 def get_income_analysis(
@@ -2319,22 +2322,18 @@ def get_income_analysis(
     month: Optional[str] = None,
     source: Optional[str] = None,
     category: Optional[str] = None,
+    date_type: Literal["transaction", "billing"] = "transaction",
 ):
-    """Detailed, filterable income ledger and analytics."""
+    """Group income on the dashboard's date basis, preserving posting dates."""
     if sessionId not in sessions:
         raise HTTPException(status_code=404, detail="Session not found")
     df = sessions[sessionId].copy()
     df = drop_neutral_financing(df)
-    income = df.loc[income_mask(df)].copy()
+    income = _income_projection(df)
     empty = {"transactions": [], "total": 0, "count": 0, "average": 0, "months": [], "sources": [], "categories": []}
     if income.empty:
         return empty
-    # Normalize the view without rewriting saved amounts, labels or rules.
-    salary = salary_income_mask(income)
-    if salary.any():
-        income.loc[salary, 'קטגוריה'] = SALARY_CATEGORY
-        income.loc[salary, 'קטגוריה_משנה'] = ''
-    income['_month'] = _month_series(income, 'transaction').astype(str)
+    income['_month'] = _month_series(income, date_type).astype(str)
     if month:
         income = income[income['_month'] == month]
     if source:
@@ -2364,7 +2363,9 @@ def get_income_analysis(
     source_group = income.groupby('תיאור')['סכום'].agg(['sum', 'count']).sort_values('sum', ascending=False)
     category_group = income.groupby('קטגוריה')['סכום'].agg(['sum', 'count']).sort_values('sum', ascending=False)
     total = round(_sanitize(float(income['סכום'].sum())), 2)
+    repeats = len(possible_salary_repeats(income))
     return {
+        **({"possible_salary_repeats": repeats} if repeats else {}),
         "transactions": records, "total": total, "count": len(records),
         "average": round(total / len(records), 2) if records else 0,
         "months": [{"name": str(k), "value": round(_sanitize(float(v['sum'])), 2), "count": int(v['count'])} for k, v in month_group.iterrows()],
@@ -2773,7 +2774,10 @@ def get_monthly_v2(
     active = df.loc[df['סכום'] != 0].copy()
     active['_month'] = _month_series(active, date_type)
     active = active[active['_month'].notna() & (active['_month'] != '')]
-    expenses = spending_rows(active).groupby('_month')['_net_expense'].sum()
+    expense_rows = spending_rows(active)
+    expenses = expense_rows.groupby('_month')['_net_expense'].sum()
+    debit_repeats = possible_debit_repeats(expense_rows)['_month'].value_counts()
+    salary_repeats = possible_salary_repeats(active)['_month'].value_counts() if include_income else None
     income = active.loc[income_mask(active)].groupby('_month')['סכום'].sum() if include_income else None
     keys = expenses.index if income is None else expenses.index.union(income.index)
     keys = keys.union(partial_months)
@@ -2782,6 +2786,10 @@ def get_monthly_v2(
         item = {"month": str(month), "amount": round(_sanitize(float(expenses.get(month, 0))), 2)}
         if income is not None:
             item["income"] = round(_sanitize(float(income.get(month, 0))), 2)
+        if month in debit_repeats:
+            item["possible_debit_repeats"] = int(debit_repeats[month])
+        if salary_repeats is not None and month in salary_repeats:
+            item["possible_salary_repeats"] = int(salary_repeats[month])
         if month in partial_months:
             item["spending_partial"] = True
         months.append(item)
@@ -2864,11 +2872,12 @@ def get_merchants(
         raise HTTPException(status_code=404, detail="Session not found")
 
     df = sessions[sessionId]
+    caveat = {"spending_partial": True} if _partial_spending_months(df, 'transaction') else {}
     df = drop_neutral_financing(df)
     expenses = spending_rows(df)
 
     if expenses.empty:
-        return {"merchants": []}
+        return {"merchants": [], **caveat}
 
     # Group on the canonical merchant key (same one rules and the AI audit
     # use): descriptor variants — installment suffixes, PAYPAL */GOOGLE *
@@ -2904,7 +2913,7 @@ def get_merchants(
         }
         for key, row in merchant_agg.iterrows()
     ]
-    return {"merchants": merchants}
+    return {"merchants": merchants, **caveat}
 
 
 @router.get("/trend-stats")
@@ -3065,7 +3074,7 @@ def get_month_overview(
         }
 
     expenses = spending_rows(month_df)
-    income = month_df.loc[income_mask(month_df)]
+    income = _income_projection(month_df)
 
     exp_by_cat = expenses.groupby('קטגוריה')['_net_expense'].sum()
     inc_by_cat = income.groupby('קטגוריה')['סכום'].sum()
