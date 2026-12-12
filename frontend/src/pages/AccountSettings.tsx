@@ -89,6 +89,10 @@ export default function AccountSettings() {
         actions={<SignOutButton className="account-settings-sign-out" />}
       />
 
+      <nav className="page-shortcuts" aria-label="מעבר להגדרה">
+        {['פרופיל','כתובת מייל','סיסמה'].map(title =>
+          <button key={title} onClick={() => document.getElementById('account-' + title.replaceAll(' ', '_'))?.focus()}>{title}</button>)}
+      </nav>
       <div className="account-sections">
         {/* Profile */}
         <Card padding="lg" className="glass-card account-profile-card">
@@ -101,7 +105,7 @@ export default function AccountSettings() {
             </div>
           </div>
           <p className="account-hint">
-            השם מוצג באפליקציה בלבד; ההתחברות תמיד מתבצעת עם כתובת המייל.
+            השם מוצג בפנקס. הכניסה לחשבון נעשית עם כתובת המייל.
           </p>
           <form onSubmit={handleNameSave} noValidate className="account-form-row">
             <div className="account-form-grow">
@@ -188,7 +192,7 @@ export default function AccountSettings() {
 
 function SectionTitle({ icon, title }: { icon: React.ReactNode; title: string }) {
   return (
-    <div className="account-section-title">
+    <div className="account-section-title" tabIndex={-1} id={'account-' + title.replaceAll(' ', '_')}>
       <span className="account-section-icon" aria-hidden="true">{icon}</span>
       <h2>{title}</h2>
     </div>

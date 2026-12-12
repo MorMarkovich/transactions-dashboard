@@ -55,3 +55,36 @@ def test_suspected_bank_repeats_warn_without_removing_amounts():
             assert result['total_income'] == 4400 and result['total_expenses'] == 1840
         finally:
             _remove_session(sid)
+
+
+def test_ledger_views_filter_before_pagination_and_match_export(monkeypatch):
+    from io import BytesIO
+    from app.api import routes
+    captured = []
+    def workbook(frame, **kwargs):
+        captured.append(list(frame['תיאור']))
+        return BytesIO(b'test')
+    monkeypatch.setattr(routes, 'export_to_excel', workbook)
+    rows = [row(-310, 'Purchase'), row(10, 'Return'),
+            row(-300, 'ישראכרט חיוב', _is_bank_row=True, _provider='discount'),
+            row(900, 'הפקדת שכר', _is_bank_row=True, _provider='discount')]
+    with TestClient(app) as client:
+        sid = client.post('/api/restore-session', json={'transactions': rows}).json()['session_id']
+        try:
+            original = sessions[sid].copy(deep=True)
+            for kind, names, expected in [
+                ('all', ['Purchase', 'Return', 'ישראכרט חיוב'], 300),
+                ('spending', ['Purchase', 'Return'], 300),
+                ('refunds', ['Return'], -10),
+                ('settlements', ['ישראכרט חיוב'], 0),
+            ]:
+                params = dict(sessionId=sid, month='07/2026', date_type='billing', ledger_kind=kind, hide_salary=True)
+                data = client.get('/api/transactions', params={**params, 'page_size': 1}).json()
+                assert data['total'] == len(names) and len(data['transactions']) == 1
+                assert data['total_expenses'] == expected
+                assert client.get('/api/export', params=params).status_code == 200
+                assert sorted(captured[-1]) == sorted(names)
+            assert client.get('/api/transactions', params=dict(sessionId=sid, ledger_kind='unsupported')).status_code == 422
+            pd.testing.assert_frame_equal(original, sessions[sid])
+        finally:
+            _remove_session(sid)

@@ -59,7 +59,7 @@ test('the public theme follows the user from landing through sign-in to the work
   await page.goto('/')
   const canvas = (selector: string) => page.locator(selector).evaluate(element => getComputedStyle(element).backgroundColor)
 
-  await expect(page.getByRole('heading', { name: /כל הכסף שלכם/ })).toBeVisible()
+  await expect(page.getByRole('heading', { name: /כמה הוצאנו/ })).toBeVisible()
   const darkCanvas = await canvas('.pinkas-landing')
   await page.getByRole('button', { name: 'מעבר למצב בהיר' }).click()
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
@@ -90,13 +90,13 @@ test('Apple registration opens the new-user dashboard after provider consent', a
   expect(exchange.count).toBe(1)
 })
 
-test('the workspace allows sign-out without visiting the account settings', async ({ page, isMobile }) => {
+test('the workspace allows sign-out without visiting the account settings', async ({ page }) => {
   const auth = await mockProvider(page, 'google', 'success')
   await page.goto('/login')
   await page.getByRole('button', { name: 'המשיכו עם Google' }).click()
   await expect(page.getByRole('heading', { name: 'הסקירה שלכם מתחילה כאן.' })).toBeVisible()
 
-  if (isMobile) await page.getByLabel(/תפריט חשבון/).click()
+  await page.getByLabel(/תפריט חשבון/).click()
   const signOut = page.getByRole('button', { name: 'התנתק', exact: true })
   await expect(signOut).toBeInViewport()
 

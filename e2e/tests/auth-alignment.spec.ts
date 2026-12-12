@@ -82,7 +82,7 @@ test('public pages do not load the signed-in workspace bundles', async ({ page }
     }
   })
   await page.goto('/')
-  await expect(page.getByRole('heading', { name: /כל הכסף שלכם/ })).toBeVisible()
+  await expect(page.getByRole('heading', { name: /כמה הוצאנו/ })).toBeVisible()
   await page.getByRole('link', { name: 'התחברות', exact: true }).first().click()
   await expect(page.getByRole('heading', { name: 'כניסה לפנקס' })).toBeVisible()
   expect(workspaceScripts).toEqual([])

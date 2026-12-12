@@ -1,6 +1,9 @@
+import MonthlyActivity from './MonthlyActivity'
+import HistoryPlot from './HistoryPlot'
+import Wallet from './Wallet'
 import { useEffect, useState, type FormEvent } from 'react'
-import { ArrowDownLeft, ArrowLeft, ArrowUpRight, Bookmark, ChevronDown, Trash2, CreditCard } from 'lucide-react'
-import type { MonthOverviewData } from '../../services/types'
+import { ArrowDownLeft, ArrowLeft, ArrowUpRight, Bookmark, ChevronDown, Trash2, Landmark } from 'lucide-react'
+import type { MonthOverviewData, RawMonthlyData, CardCycle } from '../../services/types'
 import { transactionsApi } from '../../services/api'
 import { previousMonth, spendingChange, categoryChanges, formatMonthLabel, isOpenMonth } from '../../utils/monthComparison'
 import { formatCurrency } from '../../utils/formatting'
@@ -28,7 +31,10 @@ interface Props {
   calendarDay?: string
   onApplyView: (view: View) => void
   onCategory: (name: string, month: string) => void
-  onCards?: () => void
+  months?: RawMonthlyData['months']
+  onCompare?: () => void
+  onSelect?: (month: string) => void
+  onCards?: (cycle?: CardCycle) => void
   onTransactions: () => void
 }
 
@@ -190,11 +196,9 @@ export default function MonthlyPulse(props: Props) {
   return (
     <section className="finance-overview" aria-label="תמונת מצב חודשית">
       <div className="finance-overview-grid">
-        <div className="finance-balance" aria-busy={loading}>
+        <section className="statement-hero" aria-busy={loading}>
+          <div className="summary-numbers">
           <div className="finance-balance-hero">
-            <svg className="balance-lines" viewBox="0 0 360 210" aria-hidden="true">
-              {Array.from({ length: 24 }, (_, i) => <path key={i} d={`M-10 ${14 + 7*i} C136 ${246 + 2*i} 140 ${-110 + 5*i} 384 ${65 + i*8}`} />)}
-            </svg>
             <div className="finance-balance-top">
               <div>
                 <h2>הוצאות החודש</h2>
@@ -215,10 +219,6 @@ export default function MonthlyPulse(props: Props) {
                 </> : 'הסיכום חלקי: יש חיובי אשראי בבנק שטרם הותאמו לפירוט בחודש הזה.'}
               </span>}
             </div>
-            {incomeUsed !== null && <div className="income-ring" aria-label="הוצאות ביחס להכנסות" style={{ '--ratio': Math.min(100, Math.max(0, incomeUsed * 100)) + '%' } as React.CSSProperties}>
-              <div><strong><bdi dir="ltr">{incomeUsed.toLocaleString('he-IL', { style: 'percent', maximumFractionDigits: 1 })}</bdi></strong>
-              <span>מההכנסות</span></div>
-            </div>}
           </div>
           <div className="finance-kpis">
             <div className="finance-kpi finance-income">
@@ -231,15 +231,13 @@ export default function MonthlyPulse(props: Props) {
             </div>
           </div>
           {repeatedPay && <p className="pay-warning">נמצאו שורות שכר זהות בתאריך ובסכום. ייתכן שההכנסה נספרה פעמיים.</p>}
-          <div className="statement-actions">
-            <button type="button" onClick={props.onTransactions} disabled={!month}>
-              עסקאות החודש וייצוא <ArrowLeft size={16} aria-hidden="true" />
-            </button>
-            {props.onCards && <button type="button" onClick={props.onCards}><CreditCard size={17} aria-hidden="true" /> פירוט אשראי</button>}
           </div>
-        </div>
-        <section className="math-panel">
-          <h2>איך חושבו ההוצאות?</h2>
+          {props.months && props.onSelect && !currentPartial && <HistoryPlot months={props.months} selected={month} onSelect={props.onSelect}/>}
+          <details className="audit-details" open={currentPartial || undefined}>
+            <summary><Landmark size={19}/><span>חיובים בעו״ש</span>
+              {current?.imported_bank_outflow && !category && !subcategories.length ? displayAmount(current.imported_bank_outflow.posted_debits_cents/100) : <span>ללא סיכום</span>}
+              <strong>איך חושבו ההוצאות?</strong><ChevronDown size={16}/></summary>
+            <section className="math-panel">
           {current?.breakdown ? <>
             <div><span>חיובים שנכללו</span>{displayAmount(current.breakdown.debits_cents / 100)}</div>
             <div><span>פחות זיכויים</span>{displayAmount(current.breakdown.refunds_cents / 100)}</div>
@@ -256,7 +254,15 @@ export default function MonthlyPulse(props: Props) {
           {current && !category && !subcategories.length && <p className="calculation-note">{current.imported_bank_outflow
             ? 'חיוב אשראי שכבר נספר בפירוט לא מתווסף שוב. הסכומים מבוססים על מה שנקלט בפנקס.'
             : 'אין תנועות עו״ש מזוהות בסינון הזה. אין בכך אישור שלא היו חיובים בבנק.'}</p>}
+            {incomeUsed !== null && <p aria-label="הוצאות ביחס להכנסות" className="calculation-note">הוצאות ביחס להכנסות · <bdi dir="ltr">{incomeUsed.toLocaleString('he-IL', { style: 'percent', maximumFractionDigits: 1 })}</bdi></p>}
+            <button className="finance-text-action" type="button" disabled={!month} onClick={props.onTransactions}>עסקאות החודש וייצוא <ArrowLeft size={16}/></button>
+            </section>
+          </details>
         </section>
+        {props.onCards && !category && !subcategories.length && dateType === 'billing' && <Wallet key={JSON.stringify([sessionId,refreshKey,owner,month])} sessionId={sessionId} owner={owner} month={month} onOpen={props.onCards}/>}
+        {currentPartial && props.months && props.onSelect && props.onCompare && <MonthlyActivity
+          months={props.months.map(m=>m.month===month?{...m,spending_partial:true}:m)}
+          selectedMonth={month} onSelect={props.onSelect} onCompare={props.onCompare} />}
       </div>
       <div className="finance-details">
         <div className="finance-panel finance-comparison" aria-busy={Boolean(priorMonth && (!comparison || loading))}>

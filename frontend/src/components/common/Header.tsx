@@ -1,8 +1,9 @@
 import { type MouseEventHandler, useEffect, useRef } from 'react'
-import { Sun, Moon, Menu, X, Search, PanelsTopLeft, ChevronDown, Settings } from 'lucide-react'
+import { Sun, Moon, Menu, X, Search, ChevronDown, Settings } from 'lucide-react'
 import { NavLink, useSearchParams } from 'react-router-dom'
 import { useTheme } from '../../context/ThemeContext'
 import { useAuth } from '../../lib/AuthContext'
+import Mark from './Mark'
 import SignOutButton from './SignOutButton'
 
 interface HeaderProps {
@@ -12,10 +13,10 @@ interface HeaderProps {
 }
 export const ORBIT_NAV = [
   {to:'/',label:'סקירה'}, {to:'/transactions',label:'עסקאות'},
-  {to:'/monthly',label:'השוואת חודשים'}, {to:'/trends',label:'מגמות'},
-  {to:'/merchants',label:'בתי עסק'}, {to:'/budget',label:'תקציב'},
+  {to:'/cards',label:'כרטיסי אשראי'}, {to:'/budget',label:'תקציב'},
   {to:'/income',label:'הכנסות'}, {to:'/savings',label:'חיסכון'},
-  {to:'/data-management',label:'ניהול מידע'},
+  {to:'/monthly',label:'השוואת חודשים'}, {to:'/trends',label:'מגמות'},
+  {to:'/merchants',label:'בתי עסק'}, {to:'/data-management',label:'ניהול מידע'},
 ]
 export default function Header({ onToggleSidebar, sidebarOpen, onCommandPalette }: HeaderProps) {
   const { theme, toggleTheme } = useTheme()
@@ -48,7 +49,7 @@ export default function Header({ onToggleSidebar, sidebarOpen, onCommandPalette 
 
   return <header className="app-topbar orbit-topbar">
     <NavLink to={href('/')} className="orbit-brand" aria-label="פנקס - סקירה">
-      <span className="pinkas-mark"><PanelsTopLeft size={19} aria-hidden="true" /></span><strong>פנקס</strong>
+      <Mark/><strong>פנקס</strong>
     </NavLink>
     <nav className="orbit-nav" aria-label="ניווט ראשי">
       {ORBIT_NAV.map(({to,label})=><NavLink key={to} to={href(to)} end={to==='/'}>{label}</NavLink>)}

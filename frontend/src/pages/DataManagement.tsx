@@ -115,6 +115,8 @@ function CollapsibleSection({
   return (
     <Card padding="md" className="glass-card">
       <button
+        id={'data-' + title.replaceAll(' ', '_')}
+        aria-expanded={expanded}
         onClick={onToggle}
         style={{
           display: 'flex',
@@ -237,6 +239,7 @@ export default function DataManagement() {
   const [incomesExpanded, setIncomesExpanded] = useState(true)
   const [uploadsExpanded, setUploadsExpanded] = useState(true)
   const [sessionFiles, setSessionFiles] = useState<SessionFileInfo[]>([])
+  const [sourceSearch, setSourceSearch] = useState('')
   const [filesExpanded, setFilesExpanded] = useState(true)
   const [deletingFile, setDeletingFile] = useState<string | null>(null)
 
@@ -338,7 +341,7 @@ export default function DataManagement() {
     } finally {
       setDeletingFile(null)
     }
-  }, [sessionId, user, fetchSessionFiles, fetchSessionInfo, navigate, showToast])
+  }, [sessionId, user, fetchSessionFiles, fetchSessionInfo, navigate, showToast, purgeSession])
 
   useEffect(() => {
     if (!user) {
@@ -496,6 +499,10 @@ export default function DataManagement() {
   }
 
   const uploads = storageInfo?.uploads ?? []
+  const query = sourceSearch.trim().toLowerCase()
+  const matchingFiles = sessionFiles.filter(file =>
+    [hebOwner(file.name), file.name, file.date_from, file.date_to].join(' ').toLowerCase().includes(query)
+  )
   const manualIncome = incomes.reduce((sum, i) => sum + i.amount, 0)
 
   return (
@@ -504,7 +511,7 @@ export default function DataManagement() {
 
       <PageHeader
         title="חשבונות ונתונים"
-        subtitle="צפייה מלאה, ניהול, סינון ומחיקה של כל הנתונים שלך"
+        subtitle="המקורות שנקלטו בפנקס, הקבצים וההכנסות שהוספת"
         icon={Database}
       />
 
@@ -518,6 +525,15 @@ export default function DataManagement() {
         ...(sessionInfo ? [{ label: 'עסקאות בתצוגה', value: formatNumber(sessionInfo.total_rows), icon: Receipt }] : []),
       ]} />
 
+      <nav className="page-shortcuts" aria-label="מעבר לנתונים">
+        {[sessionId && sessionFiles.length ? 'קבצים שהועלו' : '', sessionInfo ? 'נתונים בתצוגה הנוכחית' : '', 'ניהול הכנסות', uploads.length ? 'היסטוריית העלאות' : ''].filter(Boolean).map(title =>
+          <button key={title} onClick={() => {
+            const toggle = document.getElementById('data-' + title.replaceAll(' ', '_'))
+            if (toggle?.getAttribute('aria-expanded') === 'false') toggle.click()
+            toggle?.focus()
+            toggle?.scrollIntoView({block:'start'})
+          }}>{title}</button>)}
+      </nav>
       {/* ═══════════════════════════════════════════════════════════════ */}
       {/*  UPLOADED FILES MANAGER                                        */}
       {/* ═══════════════════════════════════════════════════════════════ */}
@@ -537,7 +553,11 @@ export default function DataManagement() {
             onToggle={() => setFilesExpanded(!filesExpanded)}
           >
             <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-sm)' }}>
-              {sessionFiles.map((file) => (
+              <label className="quick-query file-search">חיפוש בקבצים
+                <input type="search" placeholder="שם קובץ או תאריך" value={sourceSearch} onChange={e=>setSourceSearch(e.target.value)}/>
+              </label>
+              {!matchingFiles.length && <p role="status">לא נמצאו קבצים בחיפוש הזה.</p>}
+              {matchingFiles.map((file) => (
                 <Card key={file.name} variant="glass" padding="sm">
                   <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px' }}>
                     <div style={{ flex: 1, minWidth: 0 }}>
@@ -604,7 +624,7 @@ export default function DataManagement() {
           <CollapsibleSection
             icon={<Layers size={18} />}
             iconColor="#818cf8"
-            title="נתוני הסשן הנוכחי"
+            title="נתונים בתצוגה הנוכחית"
             badge={`${formatNumber(sessionInfo.total_rows)} שורות`}
             expanded={sessionInfoExpanded}
             onToggle={() => setSessionInfoExpanded(!sessionInfoExpanded)}

@@ -399,3 +399,28 @@ body { background: var(--workspace-canvas); }
 .auth-method-divider::before, .auth-method-divider::after { content: ''; height: 1px; background: var(--border); flex: 1; }
 .pinkas-auth-card > .auth-feedback { margin-bottom: 12px; }
 .auth-callback-status { display: flex; align-items: center; justify-content: center; gap: 9px; }
+/* Public surfaces use the same mark and ink as the signed-in navigation. */
+.pinkas-landing,.pinkas-auth {--workspace-action:#222320;--workspace-action-hover:#413f39;--ember:#f66429;--pinkas-panel-radius:24px;--pinkas-control-radius:13px}
+:root[data-theme=light] :is(.pinkas-landing,.pinkas-auth) {--workspace-canvas:#f6f6f3;--workspace-panel:#fff;--bg-input:#f7f7f4;--text-primary:#222320;--text-secondary:#555853;--text-muted:#666962;--accent:#ab3b0f;--accent-muted:#ffebe1;--border:#e4e4df}
+.pinkas-brand>svg {width:30px;height:30px}
+.pinkas-landing .landing-preview {box-shadow:0 22px 55px -28px #39291647}
+.pinkas-landing .landing-preview-summary {background:#21221f;color:#fff;padding:24px;border-radius:18px}
+.pinkas-landing .landing-preview-summary>div>span,.pinkas-landing .landing-chart span {color:#f4eee5}
+.pinkas-landing .landing-preview-summary strong {color:white}
+.pinkas-landing .landing-preview-summary small {color:#8bdbbd}
+.pinkas-landing .landing-chart i {background:linear-gradient(#ffab6a,#f66429)}
+.pinkas-landing .landing-switcher {flex-wrap:wrap}
+.pinkas-landing .landing-preview-head {flex-wrap:wrap}
+.pinkas-landing .landing-preview-head button {white-space:nowrap}
+.intro-audit>div {display:flex;justify-content:space-between;gap:10px;padding-block:11px;border-bottom:1px solid var(--border)}
+.intro-audit p {margin:14px 0;font-size:14px;color:var(--text-secondary)}
+.intro-audit h2 {font-size:22px;font-weight:750}
+.auth-art {display:none}
+@media(min-width:920px){
+ .pinkas-auth .pinkas-auth-main {display:grid;grid-template-columns:1fr 1fr;gap:24px;width:min(968px,calc(100% - 80px))}
+ .auth-art {display:block;background:linear-gradient(150deg,#181917,#34291e);position:relative;isolation:isolate;overflow:hidden;padding:44px 38px;color:white;border-radius:24px}
+ .auth-art strong {font-size:50px;line-height:1.1;font-weight:800;letter-spacing:-.04em}
+ .auth-art svg {position:absolute;inset:auto 0 0;width:100%;height:72%;fill:none;stroke:#ff873c;stroke-width:2;z-index:-1}
+}
+.pinkas-landing .landing-chart>div:last-child i {background:#93dec0}
+.pinkas-landing .landing-switcher button[aria-pressed='true'] {background:var(--accent-muted);color:var(--accent)}

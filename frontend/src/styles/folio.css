@@ -1,0 +1,423 @@
+/* The signed-in workspace shares a horizontal navigation and a single
+   management drawer at all widths. Public and login pages stay independent. */
+:root[data-theme="light"] body:has(.folio) {
+  --workspace-floor:#f6f6f3; --workspace-panel:#f2f2ef; --workspace-rail:#fff;
+  --bg-primary:#f6f6f3; --bg-secondary:#fafaf8; --bg-card:#fff; --bg-input:#f6f6f3; --bg-card-hover:#faf9f6;
+  --text-primary:#20211f; --text-secondary:#555853; --text-muted:#666962; --border:#e6e6e0;
+  --accent:#aa3b12; --accent-hover:#902900; --accent-muted:#fff0e6; --border-accent:#ffb584;
+  --workspace-active:#ffebde; --workspace-action:#252622; --workspace-action-hover:#3a3a35;
+  --finance-expense:#f6753c; --finance-income:#118362; --success:#067253; --danger:#b33a32;
+  --ink:#222320; --paper:#fff; --ember:#f66429; --subtle:#efefec;
+  --workspace-shadow:0 2px 4px #20190604;
+}
+:root[data-theme="dark"] body:has(.folio) {
+  --workspace-floor:#131413; --workspace-panel:#262724; --workspace-rail:#1c1d1b;
+  --bg-primary:#131413; --bg-secondary:#1d1e1b; --bg-card:#20211e; --bg-card-hover:#2b2c28; --bg-input:#2b2c28;
+  --text-primary:#fcfaf3; --text-secondary:#d2d0c8; --text-muted:#b4b3ab; --border:#383934; --accent:#ffa26e;
+  --accent-muted:#4a2b1c; --border-accent:#a95a30; --workspace-action:#9d411a; --workspace-active:#512f20;
+  --ink:#fff9ef; --paper:#1a1a19; --ember:#ff9254; --subtle:#2f302e;
+}
+.folio.pinkas-workspace { --workspace-canvas:var(--workspace-floor); background:var(--workspace-floor); }
+.folio { --gutter:clamp(18px,3.9vw,66px); --sheet:24px; --gap:22px; --split:minmax(0,1.94fr) minmax(338px,1fr); }
+.folio bdi { font-variant-numeric:tabular-nums; }
+.folio.orbit-layout.pinkas-workspace .orbit-topbar {
+  display:flex!important;align-items:center;justify-content:space-between;gap:24px;height:76px;min-height:0;
+  background:var(--bg-card);border-block-end:1px solid var(--border);box-shadow:none;
+  padding:0 max(var(--gutter), calc((100vw - 1260px)/2));position:sticky;top:0;z-index:45;
+}
+.folio .orbit-brand {display:flex;align-items:center;gap:7px;white-space:nowrap}
+.folio .orbit-brand strong {font-size:29px;color:var(--text-primary);font-weight:900;letter-spacing:-.9px}
+.folio .orbit-brand svg {width:34px;height:34px}
+.folio .orbit-tools {display:flex;align-items:center;gap:5px}
+.folio .orbit-tools>button,.folio .orbit-tools .orbit-account {background:none;border:none;color:var(--text-primary);display:flex;border-radius:50%;padding:0;align-items:center;justify-content:center}
+.folio .orbit-tools>button:hover {background:var(--subtle)}
+.folio .orbit-tools .orbit-account {gap:3px;margin-inline-start:6px}
+.folio .orbit-account .orbit-account-avatar {background:#ffe1c8;color:#8b3513;width:35px;height:35px}
+.folio .orbit-account .orbit-account-name {display:none}
+.folio .orbit-account-menu .orbit-account-actions {background:var(--bg-card)}
+.folio .orbit-nav {gap:3px}
+.folio .orbit-nav a {font-size:14px;font-weight:500;border-radius:24px;padding:9px 16px;min-height:40px}
+.folio .orbit-nav a:hover {background:var(--subtle)}
+.folio .orbit-nav a.active {background:var(--ink);color:var(--paper)}
+.folio .orbit-nav a.active:after {display:none}
+.folio .orbit-nav a:nth-child(n+8) {display:none}
+.folio.orbit-layout.pinkas-workspace :is(.sidebar,.sidebar:not(.open)) {
+  position:fixed!important;inset:0 0 0 auto!important;height:100dvh;max-width:90vw;width:320px;z-index:1001;
+  background:#1f211f;--workspace-rail:#1f211f;--workspace-active:#ad4315;--text-secondary:#f5f3ee;--text-muted:#bebeb6;
+  --bg-card:#292b29;--bg-input:#252625;--accent:#ffad77;--accent-muted:#382b25;--border:#393b38;
+}
+.folio.orbit-layout.pinkas-workspace .sidebar:not(.open) {visibility:hidden!important;transform:translateX(110%)!important;pointer-events:none}
+.folio.orbit-layout.pinkas-workspace .sidebar.open {visibility:visible!important;transform:none!important;pointer-events:auto;display:flex}
+.folio .sidebar.open .sidebar-close-btn {display:flex!important;align-items:center;justify-content:center;position:absolute;top:12px;left:12px;z-index:2}
+.folio .sidebar.open .studio-sidebar-tools {position:static;display:flex}
+.folio.orbit-layout .sidebar-overlay.visible {display:block!important;position:fixed;inset:0;background:#14140f6b;backdrop-filter:blur(3px);z-index:1000}
+.folio.orbit-layout.pinkas-workspace .main-content {width:100%;min-width:0;max-width:calc(1260px + 2 * var(--gutter));margin:auto;padding:30px var(--gutter) 110px;align-self:start;background:var(--workspace-floor)}
+.folio .workspace-toolbar[hidden] {display:none}
+.folio .workspace-toolbar:not([hidden]) {padding:0;margin:0 0 10px}
+.folio .page-header {border:none;box-shadow:none;background:none;padding:0;margin:0 0 22px}
+.folio .page-header .page-header-text h1 {font-size:clamp(26px,2.2vw,34px);font-weight:800;letter-spacing:-.04em;line-height:1.35}
+.folio .month-tools {display:flex;align-items:center;gap:16px;margin-bottom:23px;flex-wrap:wrap}
+.folio .month-tools .page-header {display:flex;flex:1;align-items:center;justify-content:flex-start;gap:24px;margin:0}
+.folio .month-tools .overview-tools {gap:14px;display:flex;margin:0}
+.folio .month-tools .finance-filter:not([open]) .finance-filter-context,.folio .month-tools .finance-filter:not([open]) summary>svg:last-child {display:none}
+.folio .month-tools .finance-filter[open] {border-radius:14px;padding:10px 16px;border:1px solid var(--border)}
+.folio .month-tools .overview-tools:has([open]) {width:100%}
+.folio .month-tools .finance-filter:not([open]) summary {border:1px solid var(--border);background:var(--bg-card);border-radius:12px;padding:0 14px;min-height:43px}
+.folio .month-tools .finance-filter summary strong {font-size:14px}
+.folio .finance-dashboard .finance-period,.folio .cards-page .finance-period {grid-template-columns:38px minmax(120px,1fr) 38px;background:var(--bg-card);border:1px solid var(--border);border-radius:13px;padding:0;box-shadow:none}
+.folio .finance-period :is(button,select) {border:0!important;min-height:42px!important;background:none;box-shadow:none;color:var(--text-primary)}
+.folio .owner-switch {padding:3px;border-radius:13px;background:var(--subtle);border-color:transparent}
+.folio .owner-switch button {min-height:36px;color:var(--text-secondary);font-size:14px;border-radius:10px;font-weight:500}
+.folio .owner-switch button[aria-pressed=true] {background:var(--bg-card);color:var(--text-primary);box-shadow:0 1px 4px #1e241b20;font-weight:700}
+.folio .cycle-list button[aria-pressed=true] {background:var(--ink);color:var(--paper)}
+.folio .finance-dashboard :is(.finance-overview-grid,.finance-analytics) {display:grid;grid-template-columns:var(--split);gap:var(--gap);margin:0}
+.folio .finance-dashboard .finance-analytics {margin-block:var(--gap)}
+.folio .finance-dashboard .finance-overview-grid:not(:has(.wallet-pane)) {grid-template-columns:minmax(0,1fr)}
+.folio .finance-dashboard :is(.statement-hero,.wallet-pane,.activity-pane,.finance-panel),.folio :is(.cycle-plastic,.statement-rows,.math-panel) {
+  background:var(--bg-card);border:1px solid var(--border);border-radius:var(--sheet);padding:25px 28px;min-width:0;box-shadow:var(--workspace-shadow);
+}
+.folio .statement-hero,.folio .wallet-pane {display:flex;flex-direction:column;justify-content:space-between;gap:18px}
+.folio .desk-title {display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.folio .desk-title h2,.folio .finance-section-heading h2 {font-size:21px;font-weight:700;letter-spacing:-.04em;line-height:1.35;margin:0}
+.folio .desk-title>button,.folio .finance-text-action {background:none;border:0;padding:4px 0;display:flex;align-items:center;gap:7px;font-size:14px;color:var(--accent);cursor:pointer;font-weight:600}
+.folio .desk-title>button:hover {text-decoration:underline}
+.folio .statement-hero .summary-numbers {display:grid;grid-template-columns:1.18fr 1.95fr;align-items:center;gap:10px}
+.folio .statement-hero .finance-balance-hero,.folio .statement-hero .finance-kpi,.folio .statement-hero .finance-spending {display:flex;flex-direction:column;align-items:stretch;justify-content:center;background:none;padding:0;margin:0;gap:0;min-width:0;border:none;color:var(--text-primary);border-radius:0}
+.folio .statement-hero .finance-balance-top {display:flex;align-items:center;justify-content:space-between;color:inherit;margin:0}
+.folio .statement-hero .finance-balance-top h2,.folio .statement-hero .finance-kpi>span {color:var(--text-secondary);font-size:15px;font-weight:500;display:flex;align-items:center;gap:5px;margin:0}
+.folio .statement-hero .finance-balance-top h2:before {content:"";background:var(--ember);width:9px;height:9px;border-radius:50%}
+.folio .statement-hero .finance-spending .finance-main-amount {font-size:clamp(30px,3.2vw,46px);font-weight:750;line-height:1.25;letter-spacing:-.04em;color:var(--text-primary);margin:4px 0;overflow-wrap:anywhere}
+.folio .statement-hero .finance-spending>span {color:var(--text-muted);font-size:13px;line-height:1.5}
+.folio .statement-hero .finance-kpis {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));background:none;gap:0;margin:0;border:none;align-items:center}
+.folio .statement-hero .finance-kpi {border-inline-start:1px solid var(--border);padding-inline-start:clamp(12px,1.7vw,25px);gap:6px}
+.folio .statement-hero .finance-kpi strong {display:block;font-size:clamp(19px,1.9vw,27px);line-height:1.3;font-weight:650;letter-spacing:-.035em;overflow-wrap:anywhere}
+.folio .statement-hero .finance-income svg,.folio .statement-hero .amount-positive {color:var(--success)}
+.folio .statement-hero .finance-net svg {color:var(--ember)}
+.folio .statement-hero .finance-period-status {color:var(--accent);background:var(--accent-muted)}
+.folio .statement-hero .summary-numbers:has(.finance-spending-future) {display:flex;flex-direction:column;align-items:stretch;gap:18px}
+.folio .statement-hero .summary-numbers .finance-spending-future,.folio .statement-hero .pay-warning {padding:9px 12px;background:var(--accent-muted);border-radius:11px;color:var(--accent);margin:4px 0;font-size:14px}
+.folio .summary-numbers .pay-warning {grid-column:1/-1}
+.folio .statement-hero .finance-kpi strong:not(:has(bdi)) {font-size:16px}
+.folio .history-plot {min-width:0}
+.folio .history-plot h3 {font-size:16px;font-weight:600;margin:0}
+.folio .history-canvas {height:176px;cursor:pointer;margin:4px 0}
+.folio .history-tip {background:var(--ink);color:var(--paper);padding:7px 12px;border-radius:8px;font-size:13px}
+.folio .history-ticks {display:flex;justify-content:space-between;padding:0 0 0 38px}
+.folio .history-ticks button {background:transparent;color:var(--text-muted);border:0;border-radius:8px;min-width:42px;padding:5px;font:inherit;font-size:13px;cursor:pointer}
+.folio .history-ticks button[aria-pressed=true],.folio .history-ticks button:hover {color:var(--accent);background:var(--accent-muted);font-weight:700}
+.folio .view-pills {display:flex;align-items:center;flex-wrap:wrap;gap:5px}
+.folio .view-pills button {font:inherit;font-size:13px;font-weight:500;border:0;cursor:pointer;color:var(--text-secondary);background:transparent;padding:6px 12px;border-radius:30px}
+.folio .view-pills button:hover {background:var(--subtle)}
+.folio .view-pills button[aria-pressed=true] {color:var(--ink);font-weight:700;background:var(--subtle)}
+.folio .history-plot .view-pills button[aria-pressed=true] {color:var(--accent);background:var(--accent-muted)}
+.folio .audit-details {border-top:1px solid var(--border);padding-top:15px}
+.folio .audit-details>summary {display:flex;align-items:center;gap:9px;color:var(--text-secondary);font-size:14px;cursor:pointer;list-style:none}
+.folio .audit-details>summary::-webkit-details-marker {display:none}
+.folio .audit-details>summary bdi {color:var(--ink);font-size:16px;font-weight:700}
+.folio .audit-details>summary strong {margin-inline-start:auto;color:var(--accent);font-weight:600}
+.folio .audit-details[open]>summary svg:last-child {transform:rotate(180deg)}
+.folio .audit-details .math-panel {padding:10px 0 0;border:none;box-shadow:none}
+.folio .finance-overview-grid:has(.audit-details[open]) {align-items:start}
+.folio .wallet-blank {display:grid;justify-items:center;align-content:center;gap:10px;min-height:190px;background:var(--bg-input);border-radius:18px;color:var(--text-secondary);flex:1}
+.folio .plastic-open {cursor:pointer;border:none;background:none;text-align:right;padding:0;width:100%;border-radius:17px;transition:transform .25s}
+.folio .plastic-open:hover {transform:translateY(-4px)}
+.folio .wallet-plastic.credit-face {
+  position:relative;isolation:isolate;display:flex;flex-direction:column;justify-content:space-between;aspect-ratio:1.76;width:100%;margin:auto;max-width:420px;
+  padding:6% 7%;border-radius:18px;overflow:hidden;background:linear-gradient(118deg,#402416 0,#221e1c 39%,#121311 90%);
+  box-shadow:0 12px 20px -13px #24130080,inset 0 1px 2px #ffffff3b;color:white;gap:7px;min-height:0;
+}
+.folio .wallet-plastic.blue {background:linear-gradient(115deg,#103e47,#0b272d 70%,#121718)}
+.folio .wallet-plastic>svg {position:absolute;inset:0;width:100%;height:100%;z-index:-1;fill:none;stroke:#ff823d;stroke-width:2.25;mask-image:linear-gradient(102deg,#000 14%,#000c 36%,transparent 80%)}
+.folio .wallet-plastic.blue>svg {stroke:#70f5cb}
+.folio .wallet-plastic>div {display:flex;align-items:center;justify-content:space-between;gap:10px;color:white;width:100%}
+.folio .wallet-plastic .plastic-top {font-size:21px;letter-spacing:-.04em}
+.folio .plastic-top svg {transform:rotate(90deg)}
+.folio .wallet-plastic .plastic-mid {align-items:flex-start;flex-direction:column}
+.folio .plastic-mid bdi {font-size:18px;font-weight:600;letter-spacing:.08em;line-height:1.1}
+.folio .chip-metal {height:23px;width:32px;border-radius:5px;background:linear-gradient(120deg,#e8c790,#fff2cd,#bda076);border:1px solid #bda076;position:relative}
+.folio .chip-metal:after {content:"";position:absolute;inset:3px 8px;border:1px solid #9971319c;border-radius:3px;box-shadow:9px 0 0 -4px #ad844477,-9px 0 0 -4px #ad844477}
+.folio .plastic-bottom {font-size:15px;font-weight:600;text-shadow:0 1px 3px #000}
+.folio .wallet-summary,.folio .wallet-pager {display:flex;align-items:center;justify-content:space-between;gap:10px}
+.folio .wallet-summary strong {display:block;font-size:30px;line-height:1.2;font-weight:700;letter-spacing:-.03em}
+.folio .wallet-summary small,.folio .wallet-pane>small {display:block;font-size:14px;color:var(--text-secondary);margin-bottom:4px}
+.folio .wallet-pager button {display:grid;place-items:center;background:var(--bg-card);color:var(--ink);border:1px solid var(--border);border-radius:50%;height:36px;width:36px;cursor:pointer}
+.folio .wallet-pager button:hover {background:var(--subtle)}
+.folio .wallet-pager bdi {font-size:13px;color:var(--text-secondary)}
+.folio .finance-dashboard .finance-categories {grid-column:2;grid-row:1;order:initial}
+.folio .finance-dashboard .finance-rank-track {background:var(--subtle)}
+.folio .finance-dashboard .finance-rank li i {background:var(--ember)}
+.folio .finance-dashboard .finance-rank li:nth-child(2n) i {background:#38a780}
+.folio .finance-dashboard .finance-rank li:nth-child(3n) i {background:#6593df}
+.folio .activity-pane .view-pills,.folio .statement-rows .view-pills {margin:14px 0}
+.folio .feed-row {width:100%;cursor:pointer;display:grid;grid-template-columns:40px minmax(0,2fr) 1fr 1fr auto;gap:15px;align-items:center;padding:13px 0;background:none;border:0;border-top:1px solid var(--border);font:inherit;color:var(--text-primary);text-align:start}
+.folio .feed-row:hover {background:var(--bg-card-hover)}
+.folio .feed-row small {display:block;color:var(--text-muted);font-size:13px}
+.folio .feed-row span {overflow-wrap:anywhere;font-size:15px}
+.folio .feed-row time,.folio .feed-row span:nth-child(3) {color:var(--text-secondary);font-size:14px}
+.folio .feed-row bdi {font-weight:650;min-width:100px;text-align:left}
+.folio i.activity-glyph {width:39px;height:39px;border-radius:13px;display:inline-grid;place-items:center;flex:none;background:#f2f1ee;color:#55534d}
+.folio i.activity-glyph.sage {background:#ddf5e8;color:#12634f}
+.folio i.activity-glyph.iris {background:#e9e5fa;color:#6451a3}
+.folio i.activity-glyph.sand {background:#ffe9d9;color:#ae4614}
+.folio i.activity-glyph.rose {background:#fde4e3;color:#a63548}
+.folio i.activity-glyph.sky {background:#e0eefa;color:#265693}
+.folio .cards-page .statement-grid {grid-template-columns:minmax(290px, 1fr) minmax(0,1.6fr);align-items:start}
+.folio .cycle-plastic .wallet-summary {margin-top:20px}
+.folio .quick-query {display:flex;align-items:center;background:var(--bg-input);border-radius:12px;padding:8px 12px;gap:8px;color:var(--text-muted)}
+.folio .quick-query input {background:none;outline-offset:5px;border:none;font:inherit;font-size:14px;color:var(--ink);width:100%}
+.folio .transactions-page>.workspace-metrics {background:var(--bg-card);border:1px solid var(--border);border-radius:var(--sheet);box-shadow:none;color:var(--ink);padding:18px 20px}
+.folio .transactions-page>.workspace-metrics>.workspace-metric :is(dt,svg,dd,span,strong) {color:var(--text-secondary)}
+.folio .transactions-page>.workspace-metrics>.workspace-metric strong {color:var(--text-primary);font-weight:700;letter-spacing:-.025em}
+.folio .transactions-page>.workspace-metrics>.workspace-metric[data-tone=positive] strong {color:var(--success)}
+.folio .transactions-page>.workspace-metrics>.workspace-metric[data-tone=negative] svg {color:var(--ember)}
+.folio .transactions-page>.workspace-metrics>.workspace-metric+.workspace-metric {border-inline-start:1px solid var(--border)}
+.folio .transactions-page .ledger-controls {background:var(--bg-card);border-radius:18px;box-shadow:none}
+.folio .transactions-page .merchant-cell .activity-glyph {vertical-align:middle;margin-inline-end:12px;float:right;width:34px;height:34px;border-radius:11px}
+.folio .transactions-page .row-context {color:var(--text-secondary)}
+.folio .transactions-table tr td {border-bottom:1px solid var(--border)}
+.folio .transactions-page .transaction-table-edit {color:var(--text-secondary);background:var(--bg-input);border:none}
+.folio .transaction-mobile-detail {display:grid;grid-template-columns:38px minmax(0,1fr);column-gap:10px;align-items:center}
+.folio .transaction-mobile-detail .transaction-mobile-footer {grid-column:2}
+.folio :is(.glass-card,.workspace-metric,.table-card,.income-filters) {border-color:var(--border);border-radius:18px;background:var(--bg-card);box-shadow:var(--workspace-shadow)}
+.folio .workspace-metric {padding:19px}
+.folio .workspace-metric dd strong {font-weight:700}
+.folio .page-header .page-header-text p {color:var(--text-secondary)}
+.folio .finance-dashboard .finance-secondary,.folio .finance-dashboard .finance-saved {border-radius:15px}
+@media (min-width:1024px) and (max-width:1220px){
+  .folio .orbit-nav a {padding-inline:10px}
+  .folio .orbit-nav a:nth-child(n+7) {display:none}
+}
+@media (max-width:1110px) {
+  .folio {--gutter:22px;--gap:16px;--split:minmax(0,1.8fr) minmax(312px,1fr)}
+  .folio .finance-dashboard :is(.statement-hero,.wallet-pane,.activity-pane,.finance-panel) {padding:21px}
+  .folio .statement-hero .finance-kpi>span {font-size:13px}
+  .folio .feed-row {grid-template-columns:40px minmax(0,1fr) auto auto}
+  .folio .feed-row span:nth-child(3){display:none}
+}
+@media (max-width:1023px) {
+  .folio.orbit-layout.pinkas-workspace .orbit-topbar {height:62px}
+  .folio .orbit-nav,.folio .orbit-tools .topbar-menu-toggle {display:none}
+  .folio .orbit-brand strong {font-size:24px}
+  .folio .orbit-brand svg {width:28px;height:28px}
+  .folio .orbit-tools {gap:3px}
+  .folio.orbit-layout.pinkas-workspace .main-content {padding-top:18px}
+  .folio .month-tools {gap:10px;margin-bottom:14px}
+  .folio .month-tools .page-header {gap:8px;justify-content:space-between}
+  .folio .month-tools .overview-tools {gap:6px}
+  .folio .finance-dashboard .statement-hero .summary-numbers {display:flex;flex-direction:column;align-items:stretch;gap:13px}
+  .folio .statement-hero .finance-kpi:first-child {border:none;padding-inline-start:0}
+  .folio .statement-hero .finance-spending .finance-main-amount {font-size:36px}
+  .folio .wallet-pane {align-self:start}
+  .folio .wallet-summary strong {font-size:25px}
+  .folio .audit-details>summary {flex-wrap:wrap;gap:5px}
+  .folio.orbit-layout.pinkas-workspace .mobile-bottom-nav {background:var(--bg-card);box-shadow:0 -4px 24px #13161008;padding-inline:10px;border-top:1px solid var(--border)}
+}
+@media(max-width:850px) {
+  .folio {--split:minmax(0,1fr);--sheet:20px;--gap:13px;--gutter:14px}
+  .folio .finance-dashboard .finance-categories {grid-column:1;grid-row:auto}
+  .folio .month-tools .overview-tools,.folio .month-tools .page-header {width:100%;flex:auto}
+  .folio .month-tools .page-header,.folio .cards-page .page-header {flex-direction:row;align-items:center;display:flex;justify-content:space-between;flex-wrap:wrap}
+  .folio .month-tools .page-header>*,.folio .cards-page .page-header>* {width:auto;flex:initial}
+  .folio .month-tools .page-header .page-header-text h1,.folio .cards-page .page-header .page-header-text h1 {font-size:22px}
+  .folio .finance-dashboard .finance-period,.folio .cards-page .finance-period {grid-template-columns:30px minmax(108px,1fr) 30px;width:fit-content;max-width:100%;gap:0}
+  .folio .finance-period :is(button,select) {font-size:13px;min-height:38px!important;padding:0 3px;min-width:0}
+  .folio .finance-dashboard :is(.statement-hero,.wallet-pane,.activity-pane,.finance-panel),.folio :is(.cycle-plastic,.statement-rows,.math-panel) {padding:17px}
+  .folio .month-tools .finance-filter summary strong {font-size:12px}
+  .folio .month-tools .finance-filter:not([open]) summary {min-height:39px;padding-inline:9px}
+  .folio .owner-switch button {font-size:13px;padding:5px 10px;min-height:34px;min-width:40px}
+  .folio .statement-hero,.folio .wallet-pane {gap:15px}
+  .folio .statement-hero .finance-spending {flex-direction:row;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 12px}
+  .folio .statement-hero .finance-spending>span {font-size:12px}
+  .folio .statement-hero .finance-spending .finance-main-amount {font-size:clamp(27px,8.6vw,38px);margin:0}
+  .folio .statement-hero .finance-kpi {gap:3px}
+  .folio .statement-hero .finance-kpi strong {font-size:clamp(17px,5.3vw,23px)}
+  .folio .history-canvas {height:126px;margin-inline-start:-3px;margin-inline-end:-12px}
+  .folio .history-ticks {padding-left:25px}
+  .folio .history-ticks button {font-size:11px;min-width:0;padding:5px 3px}
+  .folio .desk-title h2,.folio .finance-section-heading h2 {font-size:19px}
+  .folio .desk-title>button {font-size:13px}
+  .folio .history-plot h3 {font-size:14px}
+  .folio .view-pills button {padding:5px 10px;font-size:12px}
+  .folio .audit-details>summary {font-size:12px}
+  .folio .audit-details>summary bdi {font-size:13px}
+  .folio .audit-details>summary svg {width:16px}
+  .folio .audit-details>summary strong {font-size:12px}
+  .folio .feed-row {grid-template-columns:38px minmax(0,1fr) auto;gap:10px}
+  .folio .feed-row time {display:none}
+  .folio .feed-row bdi {min-width:0;font-size:14px}
+  .folio .cards-page .statement-grid {grid-template-columns:minmax(0,1fr)}
+  .folio .wallet-plastic.credit-face {padding:18px 22px}
+  .folio .transaction-mobile-detail .transaction-mobile-title-row {gap:5px}
+  .folio .quick-query {width:100%}
+  .folio .transactions-page .transaction-mobile-detail {display:grid;column-gap:8px}
+  .folio .transactions-page > .workspace-metrics {padding:8px 10px}
+  .folio .transactions-page > .workspace-metrics > .workspace-metric {padding:7px}
+}
+@media(max-width:375px){
+  .folio .month-tools .page-header .page-header-text h1 {font-size:18px}
+  .folio .month-tools .finance-filter:not([open]) summary strong {display:none}
+  .folio .statement-hero .finance-kpi>span {font-size:12px}
+  .folio .audit-details>summary strong {margin-inline-start:0}
+  .folio .wallet-plastic.credit-face {padding:14px 18px}
+}
+.folio .wallet-figures {display:flex;justify-content:space-between;color:var(--text-muted);border-top:1px solid var(--border);padding-top:14px;gap:5px;flex-wrap:wrap;font-size:14px}
+.folio .wallet-figures bdi {font-weight:600;margin-inline:4px;color:var(--text-primary)}
+.folio .finance-dashboard .finance-rank .activity-glyph {width:31px;height:31px;border-radius:10px}
+.folio .finance-dashboard .finance-rank .activity-glyph svg {width:16px;height:16px}
+.folio .finance-dashboard .finance-rank li button {padding-block:11px}
+.folio .transactions-page .ledger-kind {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:14px}
+.folio .ledger-kind h2.section-header-v2 {margin:0;padding:0;border:none;font-size:20px}
+.folio .ledger-hint {font-size:14px;color:var(--text-secondary);padding:0 0 12px}
+.folio .transactions-page .ledger-kind .view-pills button[aria-pressed=true],.folio .income-types button[aria-pressed=true] {background:var(--ink);color:var(--paper)}
+.folio .transactions-page .table-card {padding:0;overflow:hidden}
+.folio .transactions-page .transactions-table th {background:var(--bg-card);padding-block:15px;border-bottom:1px solid var(--border)}
+.folio .transactions-page .transactions-table td {padding-block:11px;color:var(--text-primary)}
+.folio .transactions-page .transactions-table td.col-amount {color:var(--ink)}
+.folio .transactions-page .transactions-table td.col-category {color:var(--text-secondary)}
+.folio .transactions-page .transactions-table td.merchant-cell {font-weight:600}
+.folio .transactions-page .transactions-table tbody tr {background:var(--bg-card)}
+.folio .transactions-page .transactions-table tbody tr:hover {background:var(--subtle)}
+.folio .transactions-page>.workspace-metrics>.workspace-metric {padding-block:4px}
+.folio .income-types {margin:20px 0 12px}
+.folio .plan-pane {display:grid;grid-template-columns:1fr 1fr;gap:28px;background:var(--bg-card);border:1px solid var(--border);border-radius:var(--sheet);padding:26px;margin:18px 0 24px}
+.folio .plan-pane>div {display:flex;gap:13px;flex-direction:column;justify-content:center;min-width:0}
+.folio .plan-pane h2 {font-weight:700;font-size:21px;display:flex;align-items:center;gap:10px}
+.folio .plan-pane h2 svg {color:var(--ember)}
+.folio .plan-pane small {color:var(--text-secondary);line-height:1.6;font-size:14px}
+.folio .plan-pane strong {display:block;font-size:32px;letter-spacing:-.04em}
+.folio .plan-pane label {display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:15px}
+.folio .plan-pane select,.folio .plan-pane input {font:inherit;max-width:65%;min-width:0;padding:7px 14px;background:var(--bg-input);color:inherit;border-radius:10px;border:1px solid var(--border);accent-color:var(--ember)}
+.folio .plan-pane input {width:60%}
+.folio .plan-pane .plan-output {background:#21221f;border-radius:18px;padding:20px 26px;color:#fffdf8;font-size:15px}
+.folio .plan-output small {color:#d3d5ca}
+.folio .plan-output strong {color:#ffa96d}
+.folio .deposit-chart {display:flex;align-items:end;gap:3px;height:88px}
+.folio .deposit-chart i {background:linear-gradient(#ff9959,#f56125);flex:1;min-width:0;border-radius:5px 5px 1px 1px}
+.folio .limit-row>div {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.folio .limit-row progress {width:100%;height:9px;accent-color:#ffc88c}
+.folio .limit-row .exceeded {accent-color:#ff7043}
+@media (max-width:750px) {
+ .folio .plan-pane {grid-template-columns:1fr;padding:16px;gap:18px}
+ .folio .plan-pane .plan-output {padding:16px}
+ .folio .transactions-page .ledger-kind .view-pills {width:100%;display:grid;grid-template-columns:1fr 1fr .78fr 1.43fr;gap:1px}
+ .folio .transactions-page .ledger-kind .view-pills button {padding:5px 0;font-size:clamp(10px,3vw,13px)}
+ .folio .transactions-page .ledger-kind .section-header-v2 {display:none}
+ .folio .transactions-page .transactions-mobile-sort {margin:0 0 8px}
+ .folio .transactions-page .transaction-mobile-card .transaction-mobile-footer {margin-top:3px}
+ .folio .transactions-page .transaction-mobile-card .transaction-mobile-category {background:none;border:0;padding:0}
+ .folio .transactions-page .transaction-mobile-card button.transaction-mobile-detail {padding:3px 0}
+ .folio .finance-dashboard .wallet-figures {font-size:13px}
+}
+.folio .wallet-strip {display:none}
+.folio .finance-dashboard .finance-rank li i.activity-glyph {background:var(--subtle);color:var(--text-secondary)}
+.folio .all-period-label {font-size:18px;font-weight:700;grid-column:1/-1}
+.folio .limit-row progress {appearance:none;background:#555851;border-radius:20px;overflow:hidden}
+.folio .limit-row progress::-webkit-progress-bar {background:#555851}
+.folio .limit-row progress::-webkit-progress-value {background:#ffad71;border-radius:20px}
+.folio .limit-row progress.exceeded::-webkit-progress-value {background:#ff6940}
+@media (max-width:850px) {
+  .folio .wallet-pane:has(.wallet-strip) {padding:0;border:none;background:none;gap:8px;box-shadow:none}
+  .folio .wallet-pane:has(.wallet-strip)>.desk-title {padding:0 4px}
+  .folio .wallet-pane:has(.wallet-strip)>:is(.plastic-open,.wallet-summary,.wallet-figures) {display:none}
+  .folio .wallet-strip {display:flex;gap:10px;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none}
+  .folio .wallet-mini {position:relative;isolation:isolate;overflow:hidden;scroll-snap-align:start;flex:1 0 min(76%,300px);max-width:100%;background:linear-gradient(115deg,#3b271d,#141513 70%);color:white;border:none;border-radius:18px;min-height:127px;display:flex;flex-direction:column;align-items:flex-start;justify-content:space-between;gap:5px;text-align:start;padding:15px 18px;cursor:pointer;font:inherit}
+  .folio .wallet-mini.blue {background:linear-gradient(115deg,#12535b,#0b272d)}
+  .folio .wallet-mini svg {position:absolute;left:0;top:0;height:100%;stroke:#ff843b;fill:none;stroke-width:1.6;z-index:-1;mask-image:linear-gradient(to right,black,transparent 95%)}
+  .folio .wallet-mini.blue svg {stroke:#70f5cb}
+  .folio .wallet-mini span {font-size:13px;font-weight:500;text-shadow:0 1px 4px #090907}
+  .folio .wallet-mini span bdi {padding-right:5px}
+  .folio .wallet-mini strong {font-size:27px;line-height:1.2;font-weight:700}
+  .folio .finance-dashboard .statement-hero {gap:9px;padding-block:12px}
+  .folio .finance-dashboard .statement-hero .summary-numbers {gap:6px}
+  .folio .statement-hero .finance-kpi {gap:0}
+  .folio .statement-hero .finance-kpi>span {font-size:12px}
+  .folio .history-canvas {height:107px;margin-block:0}
+  .folio .audit-details {padding-top:9px}
+  .folio .finance-dashboard .month-tools {gap:5px;margin-bottom:10px}
+  .folio .month-tools .finance-filter:not([open]) summary {padding:0 10px}
+  .folio .history-plot .view-pills button {min-height:36px!important}
+  .folio .history-ticks button {min-height:35px!important}
+  .folio .finance-dashboard .wallet-pane:has(.wallet-strip) {padding:0;gap:6px}
+  .folio .finance-dashboard .month-tools .page-header-icon,.folio .cards-page .page-header-icon {display:none!important}
+  .folio .income-filters {display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:12px!important}
+  .folio .income-filters label {min-width:0}
+  .folio .income-filters label:last-child {grid-column:auto!important}
+  .folio .income-page .workspace-metric {padding:12px 16px}
+  .folio .transactions-page .ledger-controls {padding:0!important;border:none;box-shadow:none;background:none}
+  .folio .transactions-page .advanced-filters-primary {display:flex!important;flex-wrap:wrap;align-items:center;gap:6px!important}
+  .folio .ledger-controls .advanced-filter-search {min-width:100px!important;flex:1 1 100px!important;grid-column:auto}
+  .folio .transactions-page .advanced-filters-primary>.ui-btn {width:42px!important;max-width:42px!important;flex:0 0 42px!important;font-size:0!important;padding:0!important;gap:0!important;box-shadow:none}
+  .folio .transactions-page .advanced-filters-primary>.ui-btn span {font-size:0!important}
+  .folio .transactions-page .advanced-filters-primary>.ui-btn svg {width:18px;height:18px}
+  .folio .transactions-page .ledger-extra {background:none;padding:0;margin-top:3px}
+  .folio .transactions-page .ledger-extra summary {min-height:32px}
+  .folio .transactions-page .transaction-mobile-footer {display:none}
+  .folio .transactions-page .transaction-mobile-card .transaction-mobile-main .transaction-mobile-meta {font-size:12px}
+  .folio .transactions-page .transaction-mobile-detail .transaction-mobile-title {font-size:15px}
+  .folio .transactions-page .transaction-mobile-card .transaction-mobile-detail {font-size:14px;padding:2px 0}
+  .folio .transactions-page .transaction-mobile-card {background:var(--bg-card)}
+}
+@media(max-width:850px) {
+  .folio .transactions-page .advanced-filters-primary {flex-direction:row!important;align-items:center!important}
+  .folio .transactions-page .advanced-filter-search {width:auto}
+  .folio .transactions-page .transaction-mobile-card .transaction-mobile-footer {display:flex;align-items:center;gap:6px;color:var(--text-secondary)}
+  .folio .transactions-page .transactions-mobile-sort {display:flex;align-items:center;justify-content:flex-start}
+  .folio .transactions-page .transactions-mobile-sort .ui-btn {border:none!important;background:none!important;color:var(--text-secondary)!important;box-shadow:none!important;padding:4px 7px!important}
+  .folio .transactions-page .transactions-mobile-sort .ui-btn-primary {background:var(--accent-muted)!important;color:var(--accent)!important}
+  .folio .transactions-page .transaction-mobile-card .transaction-mobile-footer .transaction-mobile-category {font-size:12px;line-height:1.3}
+  .folio .transactions-page .active-filter-banner {padding-block:3px!important}
+  .folio .transactions-page .transactions-mobile-list {border:1px solid var(--border)}
+  .folio .wallet-mini {min-height:112px;padding:11px 15px}
+}
+.folio .statement-hero .finance-spending .share-in-income {font-size:12px;color:var(--text-muted)}
+.folio .finance-dashboard .finance-overview-grid>.finance-activity {grid-column:1/-1;grid-row:auto}
+.folio .finance-overview-grid .finance-activity .finance-expense-marker {background:var(--ember)}
+.folio .finance-overview-grid .finance-activity .finance-income-marker {background:var(--success)}
+.folio .wallet-blank {min-height:120px}
+.folio .sidebar.open {overflow-y:auto}
+.folio .history-list, .folio .rank-board {padding:24px;border-radius:var(--sheet);border:1px solid var(--border);background:var(--bg-card);margin-block:20px}
+.folio .history-list h2,.folio .rank-board h2 {font-size:20px;font-weight:700}
+.folio .history-list button,.folio .rank-row {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));text-align:start;align-items:center;gap:12px;padding:16px 12px;width:100%;border:0;border-top:1px solid var(--border);background:transparent;color:inherit;font:inherit}
+.folio .history-list button:first-of-type {margin-top:14px}
+.folio .history-list button[aria-pressed=true],.folio .history-list button:hover {background:var(--accent-muted);cursor:pointer;border-radius:12px}
+.folio .rank-board .desk-title,.folio .rank-board .view-pills {flex-wrap:wrap}
+.folio .rank-board>.view-pills {margin-block:14px 6px}
+.folio .rank-board small {display:block;font-size:13px;color:var(--text-secondary)}
+.folio .rank-board>small {margin-bottom:20px}
+.folio .rank-row {grid-template-columns:28px 42px 3fr 1fr 1fr 1fr;font-size:15px;font-weight:600;overflow-wrap:anywhere}
+.folio .rank-row>span,.folio .rank-row small {font-weight:400;color:var(--text-secondary)}
+.folio .rank-track {height:6px;background:var(--subtle);border-radius:8px;margin:8px 0 4px}
+.folio .rank-track i {display:block;height:100%;border-radius:8px;background:var(--ember)}
+.folio .insight-line {display:flex;align-items:baseline;justify-content:space-between;gap:12px;font-weight:500}
+.folio .insight-line bdi {font-weight:700}
+.folio .plan-output .lower-cost {color:#76e4be}
+.folio .plan-output .higher-cost {color:#ffaf77}
+.folio .pair-controls {display:grid;grid-template-columns:minmax(0,1fr) 44px minmax(0,1fr);align-items:center;gap:6px}
+.folio .pair-controls button {height:44px;color:inherit;background:var(--subtle);border:0;border-radius:50%}
+.folio .pair-controls label {flex-direction:column;gap:7px;min-width:0}
+.folio .pair-controls select {width:100%;max-width:100%;height:44px;padding:4px}
+.folio .pair-controls bdi {font-size:clamp(15px,1.6vw,23px);font-weight:700}
+.folio .page-shortcuts {display:flex;flex-wrap:wrap;gap:8px;background:var(--bg-card);border-radius:17px;padding:10px;border:1px solid var(--border);margin:15px 0}
+.folio .page-shortcuts button {color:inherit;background:var(--subtle);border:0;border-radius:12px;font-weight:600;padding:8px 15px;min-height:42px}
+.folio .page-shortcuts button:hover {background:var(--accent-muted);color:var(--accent)}
+.folio :is(.account-section-title,button[id^="data-"]) {scroll-margin-top:105px}
+.folio :is(.account-section-title,button[id^="data-"]):focus {outline:2px solid var(--ember);outline-offset:4px;border-radius:8px}
+@media(min-width:901px){.folio .plan-pane.history-review {grid-template-columns:1fr 1.8fr}}
+@media(max-width:900px){.folio .plan-pane:is(.history-review,.month-difference){grid-template-columns:minmax(0,1fr)}}
+@media(max-width:720px){
+  .folio .history-list,.folio .rank-board {padding:14px}
+  .folio .rank-row {grid-template-columns:repeat(3,minmax(0,1fr));padding:15px 4px;font-size:14px;gap:10px}
+  .folio .rank-row>span,.folio .rank-row>.activity-glyph {display:none}
+  .folio .rank-row>div:first-of-type {grid-column:1/-1;font-size:16px}
+  .folio .history-list button {grid-template-columns:repeat(2,minmax(0,1fr));padding:12px 6px;font-size:14px}
+  .folio .history-list button bdi {display:block}
+  .folio .rank-board>.view-pills button {padding-inline:6px}
+  .folio .plan-pane .pair-controls label,.folio .page-shortcuts button {font-size:13px}
+  .folio .page-shortcuts button {flex-grow:1;padding:6px 9px}
+}
+.folio .pair-controls button {display:grid;place-items:center;padding:0}
+.folio .quick-query.file-search {width:100%;max-width:540px;white-space:nowrap;padding-inline:14px;font-size:14px}
+.folio .quick-query.file-search input {flex:1;min-width:0}
+@media(max-width:720px) {
+  .folio .workspace-metrics[aria-label="סיכום בתי עסק"] .workspace-metric:last-child {grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:10px;min-height:0}
+}

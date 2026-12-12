@@ -3,6 +3,7 @@ import Button from '../components/ui/Button'
 import { Fragment, useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { Wallet, CalendarDays, Hash, TrendingUp, Search, ChevronDown, ChevronUp, Building2, Tag } from 'lucide-react'
+import OwnerSwitch from '../components/common/OwnerSwitch'
 import PageHeader from '../components/common/PageHeader'
 import WorkspaceMetrics from '../components/common/WorkspaceMetrics'
 import Select from '../components/ui/Select'
@@ -20,6 +21,13 @@ export default function Income() {
   const { owner, category: dashboardCategory, subcategories } = useDashboardFilterSelection()
   const [params] = useSearchParams(); const sessionId = params.get('session_id')
   const categoryColor = useCategoryColor()
+  const [owners,setOwners]=useState<string[]>([])
+  useEffect(()=>{
+    if(!sessionId) return
+    const ctrl=new AbortController()
+    transactionsApi.getOwners?.(sessionId,ctrl.signal).then(v=>{ if(!ctrl.signal.aborted) setOwners(v) }).catch(()=>{ if(!ctrl.signal.aborted) setOwners([]) })
+    return ()=>ctrl.abort()
+  },[sessionId])
   const [data,setData]=useState<IncomeAnalysisData|null>(null); const [loading,setLoading]=useState(false)
   const [loadError,setLoadError]=useState(false); const [reloadTick,setReloadTick]=useState(0)
   const [month,setMonth]=useState(''); const [source,setSource]=useState(''); const [category,setCategory]=useState(''); const [search,setSearch]=useState('')
@@ -65,7 +73,7 @@ export default function Income() {
 
   return (
     <div className="income-page" dir="rtl">
-      <PageHeader title="הכנסות" subtitle="מקורות הכנסה, מגמות לאורך זמן ופירוט לפי עסקה" icon={Wallet} />
+      <PageHeader title="הכנסות" subtitle="מקורות הכנסה, מגמות לאורך זמן ופירוט לפי עסקה" icon={Wallet} actions={owners.length>1 && <OwnerSwitch owners={owners}/>} />
       {!sessionId ? (
         <EmptyState icon="💰" title="אין נתונים להצגה" text="טענו עסקאות כדי לעקוב אחרי ההכנסות" />
       ) : loading && !data ? (
@@ -93,6 +101,10 @@ export default function Income() {
             { label: 'ממוצע להכנסה', value: formatCurrency(data?.average ?? 0), icon: TrendingUp },
             { label: 'חודשים פעילים', value: months.length, icon: CalendarDays },
           ]} />
+          <div className="view-pills income-types">
+            <button aria-pressed={category===''} onClick={()=>setCategory('')}>כל ההכנסות</button>
+            <button aria-pressed={category==='משכורת'} onClick={()=>setCategory('משכורת')}>משכורות בלבד</button>
+          </div>
           <section className="income-filters glass-card" aria-label="סינון הכנסות">
             {[
               { label: 'חודש', all: 'כל החודשים', values: facets.months, value: month, onChange: setMonth },

@@ -180,8 +180,10 @@ function TransactionsView() {
   const [exporting, setExporting] = useState(false)
   const [exportError, setExportError] = useState<string | null>(null)
 
+  const [kind,setKind] = useState<NonNullable<TransactionFilters['ledger_kind']>>('all')
   const apiFilters = useMemo(() => ({
     hide_salary: true,
+    ...(kind !== 'all' && { ledger_kind:kind }),
     ...(month && { month, date_type: monthBasis }),
     category: category || filters.category,
     search: filters.search,
@@ -189,7 +191,7 @@ function TransactionsView() {
     end_date: filters.endDate,
     min_amount: filters.minAmount,
     max_amount: filters.maxAmount,
-  } satisfies TransactionFilters), [category, filters, month, monthBasis])
+  } satisfies TransactionFilters), [category, filters, month, monthBasis, kind])
 
   // ---- Effect 1: fetch categories once on sessionId change ----------------
   useEffect(() => {
@@ -477,7 +479,15 @@ function TransactionsView() {
           { label: 'הכנסות ללא שכר', value: formatCurrency(stats.totalIncome), icon: TrendingUp, tone: 'positive', detail: `${formatNumber(stats.incomeCount)} עסקאות` },
         ]} />
       )}
-      <h2 className="section-header-v2">רשימת עסקאות</h2>
+      <section className="ledger-kind">
+        <h2 className="section-header-v2">רשימת עסקאות</h2>
+        <div className="view-pills" role="group" aria-label="סוג תנועה">
+          {([['all','כל התנועות'],['spending','נכלל בהוצאות'],['refunds','זיכויים'],['settlements','חיובי אשראי בבנק']] as const).map(([value,label])=>
+            <button key={value} aria-pressed={kind===value} onClick={()=>{setPage(1);setKind(value)}}>{label}</button>)}
+        </div>
+      </section>
+      {kind==='settlements' && <p className="ledger-hint">חיובי האשראי שנקלטו בעו״ש. בסיכום ההוצאות נכללים רק חיובים ללא פירוט חלופי.</p>}
+      {kind==='spending' && <p className="ledger-hint">חיובים בניכוי זיכויים לפי כללי ההוצאות של הסקירה.</p>}
 
       {loadError ? <p role="alert">לא ניתן לטעון את העסקאות בסינון הזה. <button type="button" onClick={reloadAfterClassification}>נסו שוב</button></p> : loading ? (
         <div style={{ display: 'flex', flexDirection: 'column', gap: '8px', marginTop: 'var(--space-md)' }}>

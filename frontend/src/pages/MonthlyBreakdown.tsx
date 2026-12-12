@@ -1,3 +1,4 @@
+import { MonthDifference } from '../components/common/MonthInsights'
 import { useState, useEffect, useMemo } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { motion } from 'framer-motion'
@@ -300,7 +301,7 @@ export default function MonthlyBreakdown() {
   }
 
   // ── Error ─────────────────────────────────────────────────────────
-  if (error && !comparison) {
+  if (error) {
     return (
       <EmptyState icon="⚠️" title="שגיאה בטעינת הנתונים" text={error} />
     )
@@ -348,6 +349,7 @@ export default function MonthlyBreakdown() {
         icon={CalendarRange}
       />
 
+      <MonthDifference key={JSON.stringify([selectedOwner,category,subcategories,dateType])} data={comparison} basis={dateType}/>
       <section className="dashboard-filter-bar sector-filter-bar" aria-label="בחירת ענפים להשוואה">
         <div className="dashboard-filter-heading">
           <div>

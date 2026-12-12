@@ -26,10 +26,11 @@ def test_scope_session_accepts_multiple_subcategories():
     finally:
         for key in list(routes.sessions):
             if key == sid or key.startswith(f'{sid}::'):
-                routes.sessions.pop(key, None)
+                routes._remove_session(key)
 
 
-def test_scope_filter_changes_keep_base_session_and_only_latest_scoped_view():
+def test_scope_filter_changes_keep_base_session_and_only_latest_scoped_view(monkeypatch):
+    monkeypatch.setattr(routes, "MAX_VIEWS_PER_BASE", 1)
     sid = 'multi-subcategory-churn-test'
     routes.sessions[sid] = pd.DataFrame([
         {'קטגוריה': 'הוצאות שוטפות', 'קטגוריה_משנה': 'חשמל', 'סכום': -50, 'סכום_מוחלט': 50},
@@ -51,4 +52,4 @@ def test_scope_filter_changes_keep_base_session_and_only_latest_scoped_view():
     finally:
         for key in list(routes.sessions):
             if key == sid or key.startswith(f'{sid}::'):
-                routes.sessions.pop(key, None)
+                routes._remove_session(key)

@@ -4,7 +4,8 @@ import { formatMonthLabel } from '../utils/monthComparison'
 import { useCategoryColor } from '../hooks/useCategoryColor'
 import MonthlyPulse from '../components/dashboard/MonthlyPulse'
 import PendingApprovals from '../components/dashboard/PendingApprovals'
-import MonthlyActivity from '../components/dashboard/MonthlyActivity'
+import ActivityFeed from '../components/dashboard/ActivityFeed'
+import { cardKey } from '../components/dashboard/Wallet'
 import MonthlyCategories from '../components/dashboard/MonthlyCategories'
 import './DashboardOverview.css'
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
@@ -915,7 +916,7 @@ export default function Dashboard() {
       </div>
     )}
     <div className="finance-dashboard" dir="rtl">
-      <PageHeader title="סקירה פיננסית" icon={LayoutDashboard} actions={
+      <div className="month-tools"><PageHeader title="סקירה פיננסית" icon={LayoutDashboard} actions={
         <div className="finance-period" role="group" aria-label="תקופת הדשבורד">
           <button type="button" aria-label="חודש קודם עם נתונים" disabled={!earlierMonth || scopeLoading} onClick={() => earlierMonth && setSelectedMonth(earlierMonth)}><ChevronRight size={19} aria-hidden="true" /></button>
           <Select ariaLabel="חודש לתצוגה" options={availableMonths.map(item => ({ value: item.month, label: formatMonthLabel(item.month) }))}
@@ -957,22 +958,23 @@ export default function Dashboard() {
           clearFilters()
         }}>איפוס מסננים</button>}
       </details>
-      </div>
+      </div></div>
 
       <MonthlyPulse userId={user?.id || 'guest'} sessionId={sessionId} month={selectedMonth}
         overview={activeOverview} loading={monthOverviewLoading} dateType={dateType} owner={selectedOwner}
         category={category} subcategories={subcategories} refreshKey={refreshKey} calendarDay={calendarDay}
         onApplyView={view => { setCategory(view.category); setSubcategories(view.subcategories); setSelectedOwner(view.owner); setDateType(view.dateType) }}
         onCategory={handleCategoryCardClick}
-        onCards={() => navigate(`/cards?session_id=${encodeURIComponent(sessionId)}`)}
+        months={scopeLoading ? [] : monthlyData?.months} onSelect={setSelectedMonth} onCompare={() => navigate(`/monthly?session_id=${encodeURIComponent(sessionId)}`)}
+        onCards={cycle => navigate({pathname:'/cards', search:createSearchParams({session_id:sessionId}).toString()}, {state:{cycle:cycle ? cardKey(cycle) : '', month:selectedMonth}})}
         onTransactions={() => {
           if (selectedMonth) navigate({ pathname: '/transactions', search: createSearchParams({ session_id: sessionId, month: selectedMonth, date_type: dateType }).toString() })
         }} />
 
       <div className="finance-analytics">
-        {scopeLoading ? <section className="finance-panel"><Skeleton variant="rectangular" height={285} /></section>
-          : <MonthlyActivity months={monthlyData?.months ?? []} selectedMonth={selectedMonth} onSelect={setSelectedMonth}
-            onCompare={() => navigate(`/monthly?session_id=${sessionId}`)} />}
+        <ActivityFeed key={overviewKey} sessionId={sessionId} month={selectedMonth} owner={selectedOwner}
+          dateType={dateType} category={category} subcategories={subcategories} onOpen={setDrawerTransaction}
+          onAll={() => { if (selectedMonth) navigate({ pathname: '/transactions', search: createSearchParams({ session_id: sessionId, month: selectedMonth, date_type: dateType }).toString() }) }} />
         <MonthlyCategories key={selectedMonth ?? ''} month={selectedMonth} overview={activeOverview}
           loading={monthOverviewLoading} failed={monthOverviewError && !monthOverviewLoading}
           onRetry={() => setOverviewRetry(value => value + 1)} onCategory={handleCategoryCardClick} />

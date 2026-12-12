@@ -1,6 +1,8 @@
+import ActivityIcon from '../components/common/ActivityIcon'
+import { BankCard, cardKey } from '../components/dashboard/Wallet'
 import { useEffect, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
-import { ArrowDownLeft, ArrowUpRight, CreditCard, ChevronLeft, ChevronRight, FileText } from 'lucide-react'
+import { useLocation, useSearchParams } from 'react-router-dom'
+import { Search, CreditCard, ChevronLeft, ChevronRight, FileText } from 'lucide-react'
 import PageHeader from '../components/common/PageHeader'
 import OwnerSwitch from '../components/common/OwnerSwitch'
 import { useDashboardFilters } from '../context/FilterContext'
@@ -33,17 +35,16 @@ function CompareAmount({ net }: { net: number }) {
 }
 
 function Statement({ cycle }: { cycle: CardCycle }) {
+  const [query,setQuery]=useState('')
+  const [filter,setFilter]=useState<'all'|'credit'|'debit'>('all')
+  const rows=cycle.rows.filter(r=>(filter==='all'||(filter==='credit'?r.amount_cents>0:r.amount_cents<0)) && (r.merchant+' '+r.category).toLowerCase().includes(query.trim().toLowerCase()))
   const net = cycle.charges_cents - cycle.credits_cents
   return (
     <>
       <div className="statement-grid">
-        <section className="credit-face">
-          <div><strong>{cycle.issuer}</strong><CreditCard aria-hidden="true" /></div>
-          <div>{cycle.owner || 'ללא בעלים'} · {label(cycle)}</div>
-          <h2>חיוב נטו לפי הפירוט שנקלט</h2>
-          <strong>{money(net)}</strong>
-          <span>{cycle.rows.length} תנועות · מועד חיוב {formatDate(cycle.billing_date)}</span>
-        </section>
+        <div className="cycle-plastic"><BankCard cycle={cycle}/>
+          <div className="wallet-summary"><div><small>חיוב נטו לפי הפירוט שנקלט</small><strong>{money(net)}</strong></div><span>{cycle.rows.length} תנועות</span></div>
+        </div>
         <section className="math-panel">
           <h2>מה נכלל בחיוב?</h2>
           <div><span>חיובים</span>{money(cycle.charges_cents)}</div>
@@ -55,10 +56,14 @@ function Statement({ cycle }: { cycle: CardCycle }) {
       </div>
       {!cycle.card && <p className="statement-note">הפירוט מקובץ לפי בעלים, חברה ומועד חיוב. ייתכן שהוא כולל כמה כרטיסים. אפשר להשוות רק לדוח שמכסה את אותה קבוצה.</p>}
       <section className="statement-rows">
-        <h2>פירוט התנועות</h2>
-        {cycle.rows.map((row, i) => (
+        <header className="desk-title"><h2>פירוט התנועות</h2>
+          <label className="quick-query"><Search size={17}/><input type="search" aria-label="חיפוש בתנועות הכרטיס" placeholder="בית עסק או קטגוריה" value={query} onChange={e=>setQuery(e.target.value)}/></label>
+        </header>
+        <nav className="view-pills" aria-label="סוג תנועה">{([['all','כל התנועות'],['debit','חיובים'],['credit','זיכויים']] as const).map(([id,name])=><button key={id} aria-pressed={filter===id} onClick={()=>setFilter(id)}>{name}</button>)}</nav>
+        {(filter!=='all'||query) && <p role="status">{rows.length} תוצאות · נטו בסינון {money(rows.reduce((v,r)=>v-r.amount_cents,0))}</p>}
+        {rows.map((row, i) => (
           <div key={i} className={row.amount_cents > 0 ? 'is-credit' : ''}>
-            <i>{row.amount_cents > 0 ? <ArrowDownLeft size={18}/> : <ArrowUpRight size={18}/>}</i>
+            <ActivityIcon category={row.category} name={row.merchant}/>
             <div><strong>{row.merchant}</strong>
               <small>{row.day && formatDate(row.day)} · {row.category}{!row.included && ' · מחוץ להוצאות'}</small>
             </div>
@@ -75,16 +80,17 @@ function Statements({ data }: { data: CardStatements }) {
   const selected = owner === 'joint' ? 'משותף' : owner
   const cycles = data.cycles.filter(c => !selected || c.owner === selected)
   const months = [...new Set(cycles.map(c => period(c.billing_date)))]
-  const [chosen, setChosen] = useState(() => sessionStorage.getItem('dash-month') || '')
+  const { state } = useLocation()
+  const [chosen, setChosen] = useState<string>(() => state?.month || sessionStorage.getItem('dash-month') || '')
   const month = months.includes(chosen) ? chosen : months[0]
   const index = months.indexOf(month)
-  const [selection, setSelection] = useState('')
+  const [selection, setSelection] = useState<string>(() => state?.cycle || '')
   const monthCycles = cycles.filter(c => period(c.billing_date) === month)
-  const key = (c: CardCycle) => JSON.stringify([c.owner, c.issuer, c.card, c.billing_date])
+  const key = cardKey
   const cycle = monthCycles.find(c => key(c) === selection) || monthCycles[0]
   const changeMonth = (next: string) => {
     setChosen(next)
-    const match = cycle?.card && cycles.find(c => c.card === cycle.card && period(c.billing_date) === next)
+    const match = cycle?.card && cycles.find(c => c.owner===cycle.owner && c.issuer===cycle.issuer && c.card === cycle.card && period(c.billing_date) === next)
     setSelection(match ? key(match) : '')
   }
   return (

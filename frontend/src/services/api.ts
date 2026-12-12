@@ -409,6 +409,7 @@ export const transactionsApi = {
 
     if (filters) {
       if (filters.hide_salary) params.append('hide_salary', 'true');
+      if (filters.ledger_kind) params.append('ledger_kind',filters.ledger_kind);
       if (filters.start_date) params.append('start_date', filters.start_date);
       if (filters.month) params.append('month', filters.month);
       if (filters.date_type) params.append('date_type', filters.date_type);
@@ -679,6 +680,7 @@ export const transactionsApi = {
 
     if (filters) {
       if (filters.hide_salary) params.append('hide_salary', 'true');
+      if (filters.ledger_kind) params.append('ledger_kind',filters.ledger_kind);
       if (filters.start_date) params.append('start_date', filters.start_date);
       if (filters.month) params.append('month', filters.month);
       if (filters.date_type) params.append('date_type', filters.date_type);

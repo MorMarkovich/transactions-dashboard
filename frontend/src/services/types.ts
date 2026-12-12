@@ -127,6 +127,7 @@ export interface DonutChartData {
 
 export interface TransactionFilters {
   hide_salary?: boolean;
+  ledger_kind?: 'all' | 'spending' | 'refunds' | 'settlements';
   month?: string;
   date_type?: 'transaction' | 'billing';
   start_date?: string;

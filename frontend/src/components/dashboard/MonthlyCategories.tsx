@@ -3,7 +3,7 @@ import { ArrowLeft, ChevronDown } from 'lucide-react'
 import type { MonthOverviewData } from '../../services/types'
 import { formatCurrency } from '../../utils/formatting'
 import { formatMonthLabel } from '../../utils/monthComparison'
-import { get_icon } from '../../utils/constants'
+import ActivityIcon from '../common/ActivityIcon'
 import Skeleton from '../ui/Skeleton'
 
 interface Props {
@@ -38,7 +38,7 @@ export default function MonthlyCategories({ month, overview, loading, failed, on
               return (
                 <li key={item.name}>
                   <button type="button" onClick={() => onCategory(item.name, month)}>
-                    <span className="finance-category-icon" aria-hidden="true">{get_icon(item.name)}</span>
+                    <ActivityIcon category={item.name}/>
                     <span className="finance-category-name">{item.name}{!partial && <span className="finance-rank-track" aria-hidden="true"><i style={{ width: `${share * 100}%` }} /></span>}</span>
                     <span className="finance-category-value">
                       <strong><bdi dir="ltr">{formatCurrency(item.expenses)}</bdi></strong>
