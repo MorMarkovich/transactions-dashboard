@@ -12,9 +12,11 @@ ISSUERS = {'isracard': 'ישראכרט', 'max': 'MAX', 'amex': 'אמריקן א�
            'cal': 'כאל', 'diners': 'דיינרס'}
 
 
-def _total(series):
-    values = [_cents(value) for value in series]
-    return None if None in values else sum(values)
+def _statement_rows(frame):
+    """Keep the ledger index and optional fields without a pandas Series per row."""
+    columns = list(frame.columns)
+    for index, *values in frame.itertuples(index=True, name=None):
+        yield index, dict(zip(columns, values))
 
 
 def _repeat_keys(frame):
@@ -40,15 +42,19 @@ def possible_debit_repeats(expenses):
     return debits.loc[imputed, keys].merge(debits.loc[~imputed, keys].drop_duplicates(), on=keys)
 
 
-def spending_breakdown(scoped):
-    """Use the dashboard's own inclusion rules, in agorot."""
-    active = drop_neutral_financing(scoped)
-    expenses = spending_rows(active)
-    values = expenses['_net_expense']
-    if _total(values) is None:
-        return None
-    return {'debits_cents': _total(values[values > 0]),
-            'refunds_cents': -_total(values[values < 0]),
+def spending_breakdown(active, expenses):
+    """Reuse the overview's filtered rows and convert each amount once."""
+    debits = refunds = 0
+    for amount in expenses['_net_expense']:
+        cents = _cents(amount)
+        if cents is None:
+            return None
+        if cents > 0:
+            debits += cents
+        else:
+            refunds -= cents
+    return {'debits_cents': debits,
+            'refunds_cents': refunds,
             'possible_debit_repeats': len(possible_debit_repeats(expenses)),
             'possible_salary_repeats': len(possible_salary_repeats(active))}
 
@@ -65,7 +71,7 @@ def statement_view(df):
     numbers = {}
     suffixes = defaultdict(set)
     skipped = pending = 0
-    for index, row in df.iterrows():
+    for index, row in _statement_rows(df):
         provider = _issuer_code(row.get('_provider'))
         bank = row.get('_is_bank_row')
         if pd.notna(bank) and bank == True:
@@ -131,7 +137,7 @@ def settlement_comparisons(scoped, expenses):
         return []
 
     debits = defaultdict(int)
-    for _, row in scoped.loc[scoped['_settlement_status'].eq('unresolved')].iterrows():
+    for _, row in _statement_rows(scoped.loc[scoped['_settlement_status'].eq('unresolved')]):
         issuer = _issuer_of_debit(row['תיאור'])
         day = _day(row['תאריך'])
         amount = _cents(row['סכום'])
@@ -145,7 +151,7 @@ def settlement_comparisons(scoped, expenses):
     totals = defaultdict(int)
     included = defaultdict(int)
     owners = defaultdict(set)
-    for index, row in scoped.iterrows():
+    for index, row in _statement_rows(scoped):
         if _text(row['_is_bank_row']).lower() == 'true':
             # Do not compare a mixture of linked and unlinked debits.
             if (row['_settlement_status'] == 'matched_import'

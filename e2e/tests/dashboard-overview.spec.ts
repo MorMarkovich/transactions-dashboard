@@ -472,19 +472,33 @@ test('paired bars survive slow month changes, complete and partial periods and r
     expect(await original?.evaluate(el => el.isConnected)).toBe(true)
     const pairs = plot.getByRole('button')
     await expect(pairs).toHaveCount(months.length)
-    expect(await pairs.evaluateAll(nodes => nodes.every(node =>
-      ['.finance-income-marker', '.finance-expense-marker'].every(selector => {
-        const bar = node.querySelector(selector)
-        if (!bar) return false
+    const geometry = await pairs.evaluateAll(nodes => nodes.map(node => {
+      const bounds = node.getBoundingClientRect()
+      const bars = ['.finance-expense-marker', '.finance-income-marker'].map(selector => {
+        const bar = node.querySelector(selector)!
         const box = bar.getBoundingClientRect()
-        return box.width > 1 && box.height > 1 && getComputedStyle(bar).visibility === 'visible'
-      })))).toBe(true)
+        const style = getComputedStyle(bar)
+        return {
+          left: box.left, right: box.right, height: box.height,
+          visible: box.width > 1 && box.height > 1 && style.visibility === 'visible'
+            && Number(style.opacity) > 0 && box.left >= bounds.left && box.right <= bounds.right,
+        }
+      })
+      return { bars, label: node.getAttribute('aria-label') }
+    }))
+    for (const [i, pair] of geometry.entries()) {
+      const [expense, income] = pair.bars
+      expect(expense.visible && income.visible, pair.label ?? '').toBe(true)
+      expect(expense.right).toBeLessThanOrEqual(income.left)
+      // Both columns use the same money scale. A collapsed 2px strip or
+      // a stale height after a month change must not pass a visibility test.
+      expect(Math.abs(expense.height - income.height * months[i].amount / months[i].income)).toBeLessThan(1)
+    }
   }
   await checkBars()
-  let release!: () => void
-  const delayed = new Promise<void>(resolve => { release = resolve })
+  const details = responseGate()
   await page.route('**/api/charts/v2/month-overview?**', async route => {
-    if (new URL(route.request().url()).searchParams.get('month') === '07/2025') await delayed
+    if (new URL(route.request().url()).searchParams.get('month') === '07/2025') await details.pending
     await route.fallback()
   })
   const choose = (name: RegExp) => plot.getByRole('button', { name }).click()
@@ -492,11 +506,22 @@ test('paired bars survive slow month changes, complete and partial periods and r
   await expect(amount).toContainText('11,780.00')
   await checkBars()
   const pending = page.waitForRequest(req => new URL(req.url()).searchParams.get('month') === '07/2025' && req.url().includes('month-overview'))
-  await choose(/יולי 2025/)
-  await pending
-  await checkBars()
-  await choose(/אוקטובר 2025/)
-  release()
+  try {
+    await choose(/יולי 2025/)
+    await pending
+    await checkBars()
+    // The monthly series can supply two known totals right away. The net and
+    // categories need details to exclude pending reconciliation or duplicates.
+    await expect(page.locator('.statement-hero')).toHaveAttribute('aria-busy', 'true')
+    await expect(amount).toContainText('11,998.20')
+    await expect(page.locator('.finance-income')).toContainText('18,500.00')
+    await expect(page.locator('.finance-net')).not.toContainText('₪')
+    await expect(page.locator('.finance-categories .finance-rank')).toHaveCount(0)
+    await choose(/אוקטובר 2025/)
+  } finally {
+    details.release()
+  }
+  await expect(page.locator('.statement-hero')).toHaveAttribute('aria-busy', 'false')
   await expect(amount).toContainText('13,725.00')
   await checkBars()
   await expect(page.locator('.activity-pane')).toHaveCount(1)
@@ -553,4 +578,339 @@ test('salary-only selection and month stay active when switching account owners'
   await expect(salary).toHaveAttribute('aria-pressed', 'true')
   await expect(month).toContainText('10/2025')
   await expect(page.locator('.workspace-metric strong').first()).toContainText('19,000.00')
+})
+
+// Hold responses until the browser reaches the asserted UI state. These checks
+// test request dependencies and ordering, not a particular CI machine's speed.
+function responseGate() {
+  let release!: () => void
+  const pending = new Promise<void>(resolve => { release = resolve })
+  return { pending, release }
+}
+
+test('owner widgets can paint and navigate while secondary data is pending', async ({ page }) => {
+  await openOverview(page)
+  const amount = page.locator('.finance-main-amount')
+  await expect(amount).toContainText('13,725.00')
+
+  const background = responseGate()
+  const scopes: string[] = []
+  const snapshots: URLSearchParams[] = []
+  const deferred: string[] = []
+  let incomeRequests = 0
+  await page.route('**/api/**', async route => {
+    const req = route.request()
+    const { pathname, searchParams } = new URL(req.url())
+    if (pathname === '/api/session/scope') scopes.push(req.postDataJSON().owner)
+    if (searchParams.get('sessionId') === 'overview-demo::filtered') {
+      if (pathname === '/api/charts/v2/income-sources') {
+        incomeRequests++
+        await background.pending
+        return route.fulfill({ json: { total: 75500, sources: [{ name: 'שכר בדיקה', value: 75500, count: 4 }] } })
+      }
+      if (pathname === '/api/metrics' || pathname.startsWith('/api/analytics/')) {
+        deferred.push(pathname)
+        await background.pending
+      }
+      if (pathname === '/api/charts/v2/category-snapshot') snapshots.push(searchParams)
+      if (pathname === '/api/charts/v2/monthly') return route.fulfill({ json: { months: months.slice(0, 4) } })
+    }
+    await route.fallback()
+  })
+
+  try {
+    const owner = page.getByRole('group', { name: 'סינון לפי בעלים' })
+    await owner.getByRole('button', { name: 'שלי' }).click()
+    await expect(amount).toContainText('11,780.00')
+    const plot = page.getByRole('group', { name: 'בחירת חודש בתרשים' })
+    const active = plot.getByRole('button', { pressed: true })
+    await expect(active).toHaveAccessibleName(/ספטמבר 2025.*11,780.*19,000/)
+    await expect(active.locator('.finance-income-marker')).toBeVisible()
+    await expect(active.locator('.finance-expense-marker')).toBeVisible()
+
+    await plot.getByRole('button', { name: /יולי 2025/ }).click()
+    await expect(active).toHaveAccessibleName(/יולי 2025.*11,998\.20.*18,500/)
+    await expect(amount).toContainText('11,998.20')
+    await expect(page.locator('.finance-categories')).toContainText('11,998.20')
+    await expect(page.locator('.activity-pane .feed-row')).toBeVisible()
+    expect(snapshots).toHaveLength(0)
+    expect(deferred).toEqual([])
+    expect(incomeRequests).toBe(1)
+
+    await page.getByText('ניתוח קטגוריות וניהול סיווגים', { exact: true }).click()
+    await expect(page.getByRole('region', { name: 'סיכום הוצאות לפי קטגוריה' })).toContainText('07/2025')
+    expect(snapshots.map(params => [params.get('month_from'), params.get('month_to')])).toEqual([['07/2025', '07/2025']])
+    expect(scopes).toEqual(['שלי'])
+  } finally {
+    background.release()
+  }
+  await expect(page.getByTitle('שכר בדיקה')).toBeVisible()
+  await expect(amount).toContainText('11,998.20')
+  expect(await page.pageErrors()).toEqual([])
+})
+
+test('a late response cannot replace the latest owner totals, chart, categories or feed', async ({ page }) => {
+  await openOverview(page)
+  const amount = page.locator('.finance-main-amount')
+  const feed = page.locator('.activity-pane')
+  const categories = page.locator('.finance-categories')
+  const owner = page.getByRole('group', { name: 'סינון לפי בעלים' })
+  await expect(amount).toContainText('13,725.00')
+  await expect(feed).toContainText('קנייה במכולת')
+  const gate = responseGate()
+  const first = { name: 'מור', id: 'first', amount: 818.01, income: 931.02, item: 'מאפייה' }
+  const second = { name: 'שלי', id: 'second', amount: 806.93, income: 935.07, item: 'קונדיטוריה' }
+  await page.route('**/api/**', async route => {
+    const req = route.request()
+    const { pathname, searchParams } = new URL(req.url())
+    if (pathname === '/api/session/scope') {
+      const person = req.postDataJSON().owner === first.name ? first : second
+      return route.fulfill({ json: { session_id: person.id } })
+    }
+    const person = [first, second].find(row => row.id === searchParams.get('sessionId'))
+    if (!person) return route.fallback()
+    const { amount, income, item } = person
+    if (pathname === '/api/charts/v2/monthly') {
+      return route.fulfill({ json: { months: [{ month: '10/2025', amount, income }] } })
+    }
+    if (searchParams.get('month') !== '10/2025') return route.fallback()
+    if (pathname === '/api/charts/v2/month-overview') {
+      if (person === first) await gate.pending
+      return route.fulfill({ json: {
+        month: '10/2025', total_expenses: amount, total_income: income, transaction_count: 1,
+        categories: [{ name: 'אוכל', expenses: amount, income: 0 }],
+      } })
+    }
+    if (pathname === '/api/transactions') {
+      return route.fulfill({ json: {
+        transactions: [{ ...transaction, תיאור: item, סכום: -amount, _owner: person.name }], total: 1,
+      } })
+    }
+    await route.fallback()
+  })
+  const assertLatest = async () => {
+    await expect(owner.getByRole('button', { pressed: true })).toHaveText(second.name)
+    await expect(amount).toContainText('806.93')
+    await expect(page.locator('.finance-income')).toContainText('935.07')
+    await expect(categories).toContainText('806.93')
+    await expect(feed.locator('.feed-row')).toContainText(second.item)
+    await expect(page.locator('.finance-plot button[aria-pressed=true]')).toHaveAccessibleName(/806\.93.*935\.07/)
+  }
+  try {
+    const firstDetails = page.waitForRequest(req => {
+      const url = new URL(req.url())
+      return url.pathname === '/api/charts/v2/month-overview'
+        && url.searchParams.get('sessionId') === first.id && url.searchParams.get('month') === '10/2025'
+    })
+    await owner.getByRole('button', { name: first.name }).click()
+    const delayed = await firstDetails
+    await expect(amount).not.toContainText('13,725.00')
+    await expect(categories).not.toContainText('6,811')
+    await owner.getByRole('button', { name: second.name }).click()
+    await assertLatest()
+    gate.release()
+    // A cancelled request has no response. Otherwise wait for the full body
+    // and a paint before checking that a late success was actually ignored.
+    await (await delayed.response())?.finished()
+    await page.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))))
+    await assertLatest()
+  } finally {
+    gate.release()
+  }
+  expect(await page.pageErrors()).toEqual([])
+})
+
+for (const failure of [503, 404, 'wrong month'] as const) {
+  test(`month retry after ${failure} keeps the owner and renews only an expired scope`, async ({ page }) => {
+    await openOverview(page)
+    const amount = page.locator('.finance-main-amount')
+    const categories = page.locator('.finance-categories')
+    const feed = page.locator('.activity-pane .feed-row')
+    const owner = page.getByRole('group', { name: 'סינון לפי בעלים' })
+    await expect(amount).toContainText('13,725.00')
+
+    const attempts: string[] = []
+    const scopes: string[] = []
+    await page.route('**/api/**', async route => {
+      const req = route.request()
+      const { pathname, searchParams } = new URL(req.url())
+      if (pathname === '/api/session/scope') {
+        scopes.push(req.postDataJSON().owner)
+        return route.fulfill({ json: { session_id: 'scope-' + scopes.length } })
+      }
+      const sid = searchParams.get('sessionId') ?? ''
+      if (searchParams.get('month') !== '07/2025') return route.fallback()
+      if (pathname === '/api/transactions') {
+        return route.fulfill({ json: { transactions: [{ ...transaction, תיאור: 'עסקה ' + sid }], total: 1 } })
+      }
+      if (pathname === '/api/charts/v2/month-overview') {
+        attempts.push(sid)
+        if (attempts.length === 1) {
+          // Structurally valid HTTP 200, but for another month. A retry must
+          // not replay this response from the GET cache.
+          if (failure === 'wrong month') return route.fulfill({ json: {
+            month: '06/2025', total_expenses: 10210.5, total_income: 18500, transaction_count: 1,
+            categories: [{ name: 'אוכל', expenses: 10210.5, income: 0 }],
+          } })
+          return route.fulfill({ status: failure, json: { detail: 'unavailable' } })
+        }
+      }
+      await route.fallback()
+    })
+    await owner.getByRole('button', { name: 'שלי' }).click()
+    await expect(owner.getByRole('button', { name: 'שלי' })).toHaveAttribute('aria-pressed', 'true')
+    const plot = page.getByRole('group', { name: 'בחירת חודש בתרשים' })
+    await plot.getByRole('button', { name: /יולי 2025/ }).click()
+    await expect(categories.getByRole('status')).toContainText('לא ניתן לטעון את פירוט החודש')
+    await expect(categories.locator('.finance-rank')).toHaveCount(0)
+    await expect(amount).not.toContainText(/13,725|10,210/)
+    await expect(plot.getByRole('button', { pressed: true })).toHaveAccessibleName(/יולי 2025/)
+    await expect(feed).toContainText('scope-1')
+    await categories.getByRole('button', { name: 'נסו שוב' }).click()
+    await expect(categories).toContainText('11,998.20')
+    await expect(amount).toContainText('11,998.20')
+    await expect(categories.getByRole('status')).toHaveCount(0)
+    await expect(owner.getByRole('button', { pressed: true })).toHaveText('שלי')
+    await expect(plot.getByRole('button', { pressed: true })).toHaveAccessibleName(/יולי 2025/)
+    const expected = failure === 404 ? 'scope-2' : 'scope-1'
+    await expect(feed).toContainText(expected)
+    expect(attempts).toEqual(['scope-1', expected])
+    expect(scopes).toEqual(failure === 404 ? ['שלי', 'שלי'] : ['שלי'])
+    expect(await page.pageErrors()).toEqual([])
+  })
+}
+
+test('wallet retry recovers from a 503 and reuses loaded cycles when browsing months', async ({ page }) => {
+  const responses: number[] = []
+  page.on('response', res => {
+    if (new URL(res.url()).pathname === '/api/card-statements') responses.push(res.status())
+  })
+  const cycles = [12721, 15832].map((cents, index) => ({
+    issuer: 'ישראכרט', owner: 'שלי', last_four: '1234', card: 1,
+    billing_date: index ? '2025-10-02' : '2025-09-02',
+    charges_cents: cents, credits_cents: 0, spending_cents: cents,
+    rows: [{ day: '2025-08-05', amount_cents: -cents, included: true, merchant: 'חנות לדוגמה', category: 'אוכל' }],
+  }))
+  await openOverview(page)
+  const wallet = page.locator('.wallet-pane')
+  const retry = wallet.getByRole('button', { name: 'טעינה חוזרת של האשראי' })
+  await expect(retry).toBeVisible()
+  await page.route('**/api/card-statements*', route => route.fulfill({ json: { skipped: 0, pending: 0, cycles } }))
+  await retry.click()
+  await expect(wallet).toContainText('158.32')
+  await expect(retry).toBeHidden()
+  await page.getByRole('button', { name: 'חודש קודם עם נתונים' }).click()
+  await expect(wallet).toContainText('127.21')
+  await expect(wallet).not.toContainText('158.32')
+  await expect(page.locator('.finance-main-amount')).toContainText('11,780.00')
+  expect(responses).toEqual([503, 200])
+  expect(await page.pageErrors()).toEqual([])
+})
+
+test('weekly spending renders during a delayed forecast and survives a malformed forecast response', async ({ page }) => {
+  const gate = responseGate()
+  let weeklyRequests = 0, forecastRequests = 0
+  await openOverview(page)
+  await page.route('**/api/analytics/*', async route => {
+    const { pathname } = new URL(route.request().url())
+    if (pathname.endsWith('/weekly-summary')) {
+      weeklyRequests++
+      return route.fulfill({ json: {
+        this_week: { total: 217.41, count: 4, top_category: 'אוכל' },
+        last_week: { total: 200, count: 3, top_category: 'אוכל' }, change_pct: 8.7,
+      } })
+    }
+    if (pathname.endsWith('/spending-velocity')) return route.fulfill({ json: {
+      daily_avg: 75, rolling_7day: 70, rolling_30day: 65, daily_data: [],
+    } })
+    if (pathname.endsWith('/forecast')) {
+      forecastRequests++
+      await gate.pending
+      return route.fulfill({ json: {
+        forecast_amount: 1250, confidence: 'low', trend_direction: 'stable', monthly_data: [],
+        ...(forecastRequests === 1 ? {} : { avg_monthly: 1254.85 }),
+      } })
+    }
+    await route.fallback()
+  })
+  try {
+    await page.getByText('קצב הוצאות ותחזית', { exact: true }).click()
+    const weeks = page.locator('.dashboard-weekly-row')
+    await expect(weeks).toContainText('217.41')
+    await expect(page.getByText('טוענים את נתוני התחזית…')).toBeVisible()
+    gate.release()
+    const retry = page.getByRole('button', { name: 'טעינה חוזרת של התחזית' })
+    await expect(retry).toBeVisible()
+    await expect(page.locator('main')).not.toContainText('NaN')
+    await expect(weeks).toContainText('217.41')
+    await retry.click()
+    await expect(page.locator('.dashboard-premium-row')).toContainText('1,254.85')
+    await expect(retry).toBeHidden()
+    await expect(weeks).toContainText('217.41')
+    expect({ weeklyRequests, forecastRequests }).toEqual({ weeklyRequests: 1, forecastRequests: 2 })
+  } finally {
+    gate.release()
+  }
+  expect(await page.pageErrors()).toEqual([])
+})
+
+test('activity retries an invalid amount without losing rows with a missing description', async ({ page }) => {
+  await openOverview(page)
+  const feed = page.locator('.activity-pane')
+  await expect(feed.getByText(transaction.תיאור)).toBeVisible()
+  let requests = 0
+  await page.route('**/api/transactions?*', route => {
+    requests++
+    return route.fulfill({ json: {
+      transactions: [
+        { ...transaction, תיאור: null, סכום: requests === 1 ? null : 15.29 },
+        { ...transaction, id: 2, תיאור: 'החזר לדוגמה', סכום: 21.05 },
+      ], total: 2,
+    } })
+  })
+  await feed.getByRole('button', { name: 'זיכויים', exact: true }).click()
+  const retry = feed.getByRole('button', { name: 'נסו שוב' })
+  await expect(retry).toBeVisible()
+  await expect(feed).not.toContainText(transaction.תיאור)
+  await expect(feed).not.toContainText('NaN')
+  await retry.click()
+  const rows = feed.locator('.feed-row')
+  await expect(rows).toHaveCount(2)
+  await expect(rows.first()).toContainText('ללא תיאור')
+  await expect(rows.first()).toContainText('15.29')
+  await expect(rows.last()).toContainText('החזר לדוגמה')
+  await expect(rows.last()).toContainText('21.05')
+  await expect(retry).toBeHidden()
+  expect(requests).toBe(2)
+  expect(await page.pageErrors()).toEqual([])
+})
+
+test('a category present only in the selected month is filterable before analytics is opened', async ({ page }) => {
+  let snapshots = 0
+  page.on('request', req => {
+    if (new URL(req.url()).pathname === '/api/charts/v2/category-snapshot') snapshots++
+  })
+  await openOverview(page)
+  await expect(page.locator('.finance-main-amount')).toContainText('13,725')
+  await page.route('**/api/charts/v2/month-overview?*', route => {
+    const month = new URL(route.request().url()).searchParams.get('month')
+    if (month !== '08/2025') return route.fallback()
+    return route.fulfill({ json: {
+      month, total_expenses: 10750, total_income: 19500, transaction_count: 2,
+      categories: [{ name: 'סדנת דפוס', expenses: 10750, income: 0 }],
+    } })
+  })
+  // September is already loaded for the October comparison. Exercise a cold month.
+  await page.getByRole('group', { name: 'בחירת חודש בתרשים' }).getByRole('button', { name: /אוגוסט 2025/ }).click()
+  await expect(page.locator('.finance-categories')).toContainText('סדנת דפוס')
+  await page.getByText('סינון תצוגה', { exact: true }).click()
+  await page.locator('.finance-filter button[aria-label="קטגוריה"]').click()
+  const option = page.getByRole('option', { name: /סדנת דפוס/ })
+  await expect(option).toHaveCount(1)
+  const scope = page.waitForRequest(req => new URL(req.url()).pathname === '/api/session/scope')
+  await option.click()
+  expect((await scope).postDataJSON().category).toBe('סדנת דפוס')
+  await expect(page.locator('.finance-main-amount')).toContainText('10,750')
+  expect(snapshots).toBe(0)
+  expect(await page.pageErrors()).toEqual([])
 })

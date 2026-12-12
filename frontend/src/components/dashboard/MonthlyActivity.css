@@ -106,3 +106,16 @@
 @media (min-width: 411px) {
   .history-ticks .tick-short { display: none; }
 }
+
+/* Reserve the plot while switching owners without keeping the old values. */
+.statement-hero .monthly-activity[aria-busy="true"] > .finance-muted {
+  display: grid;
+  place-items: center;
+  min-height: 210px;
+  background: var(--bg-input);
+  border-radius: 12px;
+}
+
+@media (max-width: 850px) {
+  .statement-hero .monthly-activity[aria-busy="true"] > .finance-muted { min-height: 176px; }
+}

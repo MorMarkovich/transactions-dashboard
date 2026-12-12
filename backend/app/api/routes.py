@@ -1043,6 +1043,12 @@ def get_category_catalog(sessionId: Optional[str] = Query(None)):
         for parent, names in sub_catalog.items()
     }
     df = sessions.get(sessionId) if sessionId else None
+    categories = [{"name": name, "icon": icon} for name, icon in CATEGORY_ICONS.items()]
+    if df is not None and 'קטגוריה' in df.columns:
+        # A filter may need names used only in another month, even before
+        # category analytics load. Never modify the shared seed catalog.
+        used = {name.strip() for name in df['קטגוריה'] if isinstance(name, str) and name.strip()}
+        categories.extend({"name": name, "icon": ""} for name in sorted(used - CATEGORY_ICONS.keys()))
     if df is not None and 'קטגוריה' in df.columns and 'קטגוריה_משנה' in df.columns:
         in_use = (
             df[['קטגוריה', 'קטגוריה_משנה']]
@@ -1057,7 +1063,7 @@ def get_category_catalog(sessionId: Optional[str] = Query(None)):
                 if name not in known:
                     entries.append({"name": name, "icon": SUBCATEGORY_ICONS.get(name, "")})
     return {
-        "categories": [{"name": name, "icon": icon} for name, icon in CATEGORY_ICONS.items()],
+        "categories": categories,
         "subcategories": subcategories,
     }
 
@@ -1176,13 +1182,15 @@ def get_transactions(
 
     df = sessions[sessionId].copy()
     partial_months = _partial_spending_months(df, date_type)
+    # Limit expensive per-row classification to the requested period.
+    if month:
+        month = _canonical_month(month)
+        df = df[_month_series(df, date_type) == month]
     if hide_salary:
         df = df.loc[~salary_income_mask(df)]
     df = _ledger_kind(df, ledger_kind)
 
     # Apply filters
-    if month:
-        df = df[_month_series(df, date_type) == month]
     if start_date:
         df = df[df['תאריך'] >= pd.to_datetime(start_date)]
     if end_date:
@@ -1214,8 +1222,6 @@ def get_transactions(
     df_stats = drop_neutral_financing(df)
     total = len(df)
     total_amount = round(_sanitize(float(df_stats['סכום_מוחלט'].sum())), 2) if 'סכום_מוחלט' in df_stats.columns and len(df_stats) > 0 else 0
-    expense_count = int(spending_mask(df_stats).sum())
-    income_count = int(income_mask(df_stats).sum())
     # Average over the same shell-excluded population that produced
     # total_amount: mixing an excluded numerator with an inclusive denominator
     # deflates the average whenever neutral shells are present.
@@ -1225,6 +1231,8 @@ def get_transactions(
     # Enhanced stats
     expenses_df = spending_rows(df_stats)
     income_df = df_stats.loc[income_mask(df_stats)]
+    expense_count = len(expenses_df)
+    income_count = len(income_df)
     total_expenses = round(_sanitize(float(expenses_df['_net_expense'].sum())), 2) if not expenses_df.empty and 'סכום_מוחלט' in expenses_df.columns else 0
     total_income = round(_sanitize(float(income_df['סכום'].sum())), 2) if not income_df.empty else 0
     # Median / average are for EXPENSES only, matching /trends and /budget
@@ -2144,6 +2152,7 @@ def export_transactions(
     
     # Apply filters
     if month:
+        month = _canonical_month(month)
         df = df[_month_series(df, date_type) == month]
     if start_date:
         df = df[df['תאריך'] >= pd.to_datetime(start_date)]
@@ -2191,6 +2200,13 @@ def _sanitize(val):
     return val
 
 
+def _canonical_month(label):
+    """Pad only legacy M/YYYY labels on read, keeping the assigned period."""
+    if isinstance(label, str) and re.fullmatch(r'[1-9]/(?!0000)[0-9]{4}', label):
+        return '0' + label
+    return label
+
+
 def _month_series(df: pd.DataFrame, date_type: str) -> pd.Series:
     """The MM/YYYY each row belongs to, for grouping/filtering by month.
 
@@ -2218,7 +2234,9 @@ def _month_series(df: pd.DataFrame, date_type: str) -> pd.Series:
         result = result.where(result.notna(), values)
         if result.notna().all():
             break
-    return result
+    # Check each distinct period once. Do not alter the source columns.
+    aliases = {m: _canonical_month(m) for m in result.unique() if isinstance(m, str) and len(m) == 6}
+    return result.replace(aliases) if aliases else result
 
 
 def _month_key(m) -> tuple:
@@ -2338,7 +2356,7 @@ def get_income_analysis(
     income['_month'] = (income['תאריך'].dt.strftime('%m/%Y') if date_type == 'posted'
                         else _month_series(income, date_type)).astype(str)
     if month:
-        income = income[income['_month'] == month]
+        income = income[income['_month'] == _canonical_month(month)]
     if source:
         income = income[income['תיאור'].fillna('').astype(str) == source]
     if category:
@@ -2609,7 +2627,7 @@ def get_category_transactions(
     if month:
         filtered = filtered.copy()
         filtered['_month'] = _month_series(filtered, date_type)
-        filtered = filtered[filtered['_month'] == month]
+        filtered = filtered[filtered['_month'] == _canonical_month(month)]
     elif month_from or month_to:
         filtered = filtered.copy()
         filtered['_month'] = _month_series(filtered, date_type)
@@ -2677,7 +2695,7 @@ def get_category_merchants(
         return {"merchants": [], "total": 0}
 
     df['_month'] = _month_series(df, date_type)
-    filtered = spending_rows(df.loc[(df['_month'] == month) & (df['קטגוריה'] == category)])
+    filtered = spending_rows(df.loc[(df['_month'] == _canonical_month(month)) & (df['קטגוריה'] == category)])
 
     if filtered.empty:
         return {"merchants": [], "total": 0}
@@ -2724,7 +2742,7 @@ def get_merchant_transactions(
 
     df['_month'] = _month_series(df, date_type)
     filtered = spending_rows(df.loc[
-        (df['_month'] == month) &
+        (df['_month'] == _canonical_month(month)) &
         (df['קטגוריה'] == category) &
         (df['תיאור'] == merchant)
     ])
@@ -2754,7 +2772,7 @@ def get_merchant_transactions(
 def _partial_spending_months(df: pd.DataFrame, date_type: str) -> set[str]:
     stored = df.attrs.get('partial_spending_months', {}).get(date_type, ())
     unresolved = df.loc[df['_spending_partial_source'].eq(True)] if '_spending_partial_source' in df else df.iloc[0:0]
-    return set(stored) | {str(m) for m in _month_series(unresolved, date_type).dropna() if m}
+    return {_canonical_month(m) for m in stored} | {str(m) for m in _month_series(unresolved, date_type).dropna() if m}
 
 
 @router.get("/charts/v2/monthly")
@@ -3062,6 +3080,7 @@ def get_month_overview(
 
     df = sessions[sessionId]
     today = datetime.now(ISRAEL_TIME).date()
+    month = _canonical_month(month)
     scoped = df if df.empty else df.loc[_month_series(df, date_type).eq(month)]
     reconciliation = reconciliation_totals(scoped)
     spending_partial = month in _partial_spending_months(df, date_type)
@@ -3105,7 +3124,7 @@ def get_month_overview(
         "total_expenses": total_expenses,
         "total_income": total_income,
         "transaction_count": int(len(expenses)),
-        "breakdown": spending_breakdown(scoped),
+        "breakdown": spending_breakdown(month_df, expenses),
         "settlement_comparisons": (
             settlement_comparisons(scoped, expenses)
             if date_type == 'billing' and '::' not in sessionId else []
@@ -3628,21 +3647,21 @@ def get_anomalies(sessionId: str = Query(...)):
         if std_amt == 0:
             continue
 
-        for _, row in group.iterrows():
+        # Screen a whole category in one pass before materializing row details.
+        deviations = (amounts - mean_amt) / std_amt
+        for _, row in group.loc[deviations > 2].iterrows():
             amt = abs(row["סכום"])
             deviation = (amt - mean_amt) / std_amt
-
-            if deviation > 2:
-                anomalies.append({
-                    "description": str(row.get("תיאור", "")),
-                    "amount": _sanitize(round(amt, 2)),
-                    "category": str(cat),
-                    "date": str(row.get("תאריך", "")),
-                    "deviation": _sanitize(round(deviation, 2)),
-                    "category_mean": _sanitize(round(mean_amt, 2)),
-                    "category_std": _sanitize(round(std_amt, 2)),
-                    "transaction": _transaction_details(row),
-                })
+            anomalies.append({
+                "description": str(row.get("תיאור", "")),
+                "amount": _sanitize(round(amt, 2)),
+                "category": str(cat),
+                "date": str(row.get("תאריך", "")),
+                "deviation": _sanitize(round(deviation, 2)),
+                "category_mean": _sanitize(round(mean_amt, 2)),
+                "category_std": _sanitize(round(std_amt, 2)),
+                "transaction": _transaction_details(row),
+            })
 
     # Sort by deviation descending, limit to 15
     anomalies.sort(key=lambda x: x["deviation"], reverse=True)

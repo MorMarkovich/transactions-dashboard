@@ -246,6 +246,7 @@ export default function Layout({ children }: LayoutProps) {
     if (urlSession && !urlSession.includes('::') && urlSession !== getSampleSessionId()) localStorage.setItem(lastSessionKey, urlSession)
     if (!user || hasTriedRestore.current === user.id) return
     hasTriedRestore.current = user.id
+    setRestoreFailed(false)
     // Late completions of a PREVIOUS account's async restore must not touch
     // this account's URL, state, or storage. Staleness is run-based, not
     // cleanup-based: a same-user dependency re-run returns early above without
@@ -347,12 +348,11 @@ export default function Layout({ children }: LayoutProps) {
     // After a backend restart all in-memory sessions are wiped, so a stale
     // session_id causes 404s across the whole app.
     setSessionValidating(true)
-    transactionsApi.getMetrics(sessionId)
-      .then(async () => {
-        if (stale()) return
-        // Session is valid, but another device (or a bank refresh) may have saved
-        // newer data since this one was built.
-        const latest = await supabaseApi.getLatestSnapshotAt(user.id).catch(() => null)
+    // Both reads are independent. Keep the dashboard gated until both have
+    // completed so a newer snapshot still wins before any widgets mount.
+    const latestSnapshot = supabaseApi.getLatestSnapshotAt(user.id).catch(() => null)
+    Promise.all([transactionsApi.getMetrics(sessionId), latestSnapshot])
+      .then(([, latest]) => {
         if (stale()) return
         if (isNewer(latest, localStorage.getItem(snapshotSeenKey))) {
           doRestore()
@@ -369,6 +369,8 @@ export default function Layout({ children }: LayoutProps) {
         if ((err as { response?: { status?: number } }).response?.status === 404) {
           doRestore()
         } else {
+          // A transient validation error is neither an empty account nor a valid session.
+          setRestoreFailed(true)
           setSessionValidating(false)
         }
       })

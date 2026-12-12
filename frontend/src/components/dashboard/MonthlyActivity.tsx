@@ -58,7 +58,7 @@ export default function MonthlyActivity({ months, selectedMonth, onSelect, onCom
   const debits = visible.some(item => item.possible_debit_repeats)
   const salary = visible.some(item => item.possible_salary_repeats)
   return (
-    <section className="finance-activity monthly-activity" aria-labelledby={title}>
+    <section className="finance-activity monthly-activity" aria-labelledby={title} aria-busy={!visible.length && !!loading}>
       <div className="desk-title">
         <h2 id={title}>הכנסות מול הוצאות</h2>
         {!!visible.length && <button type="button" className="finance-text-action" onClick={() => setTrend(!trend)}>
