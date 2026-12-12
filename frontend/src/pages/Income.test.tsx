@@ -95,3 +95,68 @@ describe('Income page interaction state', () => {
     expect(screen.getByText('כל ההכנסות (2)')).toBeTruthy()
   })
 })
+
+it('marks possible repeated salaries and scopes search sums to visible rows', async () => {
+  getIncomeAnalysis.mockResolvedValue({ ...payload, possible_salary_repeats: 1 })
+  renderPage()
+  expect(await screen.findByText(/חשש לכפל משכורות/)).toBeVisible()
+  fireEvent.change(screen.getByPlaceholderText('מקור, חשבון או הערה'), { target: { value: 'freelance' } })
+  expect(screen.getByText(/החיפוש חל על הרשימה/)).toHaveTextContent('900.00')
+})
+
+describe('income month attribution', () => {
+  const shifted = {
+    ...payload, transactions: [{...rows[0], date:'2026-10-30T12:00:00', month:'11/2026', category:'משכורת'}],
+    months: [{name:'11/2026', value:14500, count:1}], count:1, total:14500, average:14500,
+  }
+  beforeEach(() => {
+    sessionStorage.clear()
+    getIncomeAnalysis.mockReset().mockResolvedValue(shifted)
+  })
+
+  it('identifies the actual transaction date separately from its assigned billing month', async () => {
+    renderPage()
+    await screen.findByText('כל ההכנסות (1)')
+    expect(getIncomeAnalysis.mock.calls[0][1].date_type).toBe('billing')
+    expect(screen.getByText(/30\/10\/2026/).closest('td')).toHaveTextContent(/חודש חיוב.*11\/2026/)
+    expect(screen.getByRole('button',{name:'לפי חודש חיוב'})).toHaveAttribute('aria-pressed','true')
+  })
+
+  it('uses dashboard basis on entry and drops the selected month, keeping salaries when switching basis', async () => {
+    sessionStorage.setItem('dash-date-type','transaction')
+    getIncomeAnalysis.mockResolvedValue({...shifted, transactions:[{...shifted.transactions[0], month:'10/2026'}],months:payload.months})
+    renderPage()
+    await screen.findByText('כל ההכנסות (1)')
+    expect(getIncomeAnalysis.mock.calls[0][1].date_type).toBe('transaction')
+    fireEvent.click(screen.getByRole('button',{name:'משכורות בלבד'}))
+    fireEvent.click(screen.getByRole('combobox',{name:'חודש'}))
+    fireEvent.click(await screen.findByRole('option',{name:'10/2026'}))
+    await waitFor(() => expect(getIncomeAnalysis.mock.calls.at(-1)?.[1].month).toBe('10/2026'))
+    getIncomeAnalysis.mockResolvedValue(shifted)
+    fireEvent.click(screen.getByRole('button',{name:'לפי חודש חיוב'}))
+    await screen.findByText('11/2026')
+    expect(getIncomeAnalysis.mock.calls.at(-1)?.[1]).toMatchObject({month:undefined,date_type:'billing',category:'משכורת'})
+    expect(screen.getByRole('combobox',{name:'חודש'})).toHaveTextContent('כל החודשים')
+    expect(screen.queryByText('10/2026')).toBeNull()
+  })
+
+  it('can compare actual deposits to shifted income without moving the dashboard month', async () => {
+    renderPage()
+    await screen.findByText('11/2026')
+    getIncomeAnalysis.mockResolvedValue({...shifted, transactions:[{...shifted.transactions[0], month:'10/2026'}]})
+    fireEvent.click(screen.getByRole('button',{name:'לפי תאריך ההפקדה'}))
+    await screen.findByText('10/2026')
+    expect(getIncomeAnalysis.mock.calls.at(-1)?.[1].date_type).toBe('posted')
+    expect(sessionStorage.getItem('dash-date-type')).toBeNull()
+  })
+
+  it('never shows a stale month under a different basis after a failed switch', async () => {
+    renderPage()
+    await screen.findByText('11/2026')
+    getIncomeAnalysis.mockRejectedValueOnce(new Error('network'))
+    fireEvent.click(screen.getByRole('button',{name:'לפי חודש עסקה'}))
+    await screen.findByText('לא הצלחנו לטעון את ההכנסות')
+    expect(screen.queryByText('11/2026')).toBeNull()
+    expect(screen.getByRole('button',{name:'לפי חודש עסקה'})).toHaveAttribute('aria-pressed','true')
+  })
+})

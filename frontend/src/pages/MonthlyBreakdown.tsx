@@ -45,11 +45,27 @@ function formatMonthLabel(mmYYYY: string): string {
   return `${HEBREW_MONTHS[mm] ?? mm} ${yyyy}`
 }
 
-// Same palette as DonutChart so the legend dots match the pie slices.
+// Negative category balances cannot be slices. Keep their sum visible and
+// calculate every percentage against exactly the slices in the chart.
+function spendingPie(rows: {name: string; value: number}[], maxSlices = Infinity) {
+  const sum = (items: typeof rows) => items.reduce((amount, row) => amount + Math.round(row.value * 100), 0) / 100
+  const credits = -sum(rows.filter(row => row.value < 0))
+  const positive = rows.filter(row => row.value > 0).sort((a,b) => b.value - a.value)
+  const total = sum(positive)
+  if (positive.length > maxSlices) {
+    const rest = positive.splice(maxSlices - 1)
+    positive.push({ name: 'יתר הקטגוריות', value: sum(rest) })
+  }
+  return {
+    slices: positive.map(row => ({ ...row, pct: total ? row.value / total * 100 : 0 })),
+    total, credits, net: sum(rows),
+  }
+}
 
-
-// Cap pie slices so it stays readable; the rest are grouped into "אחר".
-const MAX_PIE_SLICES = 10
+function CreditNote({pie}: {pie: ReturnType<typeof spendingPie>}) {
+  if (!pie.credits) return null
+  return <p>האחוזים מחושבים מתוך הסכומים החיוביים בלבד. יתרות זכות מחוץ לתרשים · <bdi dir="ltr">{formatCurrency(pie.credits)}</bdi> · נטו לאחר זיכויים · <bdi dir="ltr">{formatCurrency(pie.net)}</bdi></p>
+}
 
 // ---------------------------------------------------------------------------
 // Component
@@ -217,39 +233,16 @@ export default function MonthlyBreakdown() {
   }, [industryMonthly, selectedComparisonMonths])
 
   // ── Pie: category breakdown of the selected month ──────────────────
-  const pieData = useMemo(() => {
-    if (!comparison || !pieMonth) return { slices: [] as { name: string; value: number; pct: number }[], total: 0 }
-    const total = comparison.month_totals[pieMonth] ?? 0
-    const items = comparison.categories
-      .map((cat) => {
-        const cell = cat.months[pieMonth]
-        return { name: cat.name, value: cell?.amount ?? 0, pct: cell?.pct_of_month ?? 0 }
-      })
-      .filter((item) => item.value > 0)
-      .sort((a, b) => b.value - a.value)
-    if (items.length <= MAX_PIE_SLICES) return { slices: items, total }
-    const top = items.slice(0, MAX_PIE_SLICES - 1)
-    const rest = items.slice(MAX_PIE_SLICES - 1)
-    const restValue = rest.reduce((s, item) => s + item.value, 0)
-    top.push({
-      name: 'אחר',
-      value: restValue,
-      pct: total > 0 ? (restValue / total) * 100 : 0,
-    })
-    return { slices: top, total }
-  }, [comparison, pieMonth])
-
+  const pieData = useMemo(() => spendingPie(
+    comparison && pieMonth ? comparison.categories.map(cat => ({name: cat.name, value: cat.months[pieMonth]?.amount ?? 0})) : [], 10,
+  ), [comparison, pieMonth])
 
   const subcategoryPieData = useMemo(() => {
-    if (!subcategoryMonthly || !pieMonth) return { slices: [] as { name: string; value: number; pct: number }[], total: 0 }
-    const monthIndex = subcategoryMonthly.months.indexOf(pieMonth)
-    if (monthIndex < 0) return { slices: [], total: 0 }
-    const items = subcategoryMonthly.series
-      .map((series) => ({ name: series.name, value: series.data[monthIndex] ?? 0 }))
-      .filter((item) => item.value > 0)
-      .sort((a, b) => b.value - a.value)
-    const total = items.reduce((sum, item) => sum + item.value, 0)
-    return { slices: items.map((item) => ({ ...item, pct: total ? item.value / total * 100 : 0 })), total }
+    if (!subcategoryMonthly || !pieMonth) return spendingPie([])
+    const index = subcategoryMonthly.months.indexOf(pieMonth)
+    return spendingPie(index < 0 ? [] : subcategoryMonthly.series.map(series => ({
+      name: series.name, value: series.data[index] ?? 0,
+    })))
   }, [subcategoryMonthly, pieMonth])
 
   // ── Bars: the selected category's spend in every month ─────────────
@@ -462,6 +455,7 @@ export default function MonthlyBreakdown() {
             .map((m) => monthChip(m, m === pieMonth, () => setPieMonth(m)))}
         </div>
         <Card className="glass-card" padding="md">
+          <CreditNote pie={pieData}/>
           <div
             className="monthly-pie-grid"
             style={{
@@ -471,21 +465,21 @@ export default function MonthlyBreakdown() {
               alignItems: 'center',
             }}
           >
-            <DonutChart data={pieData.slices} total={pieData.total} />
+            {pieData.total > 0 ? <DonutChart data={pieData.slices} total={pieData.total} /> : <p>אין הוצאות חיוביות להצגה בחודש הזה.</p>}
             <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
               {pieData.slices.map((slice) => (
                 <button
                   key={slice.name}
                   type="button"
-                  disabled={slice.name === 'אחר'}
+                  disabled={slice.name === 'יתר הקטגוריות'}
                   aria-pressed={selectedCategory === slice.name}
-                  onClick={slice.name === 'אחר' ? undefined : () => setSelectedCategory((current) => current === slice.name ? null : slice.name)}
-                  title={slice.name === 'אחר' ? undefined : 'הצגת הקטגוריה לאורך זמן'}
+                  onClick={slice.name === 'יתר הקטגוריות' ? undefined : () => setSelectedCategory((current) => current === slice.name ? null : slice.name)}
+                  title={slice.name === 'יתר הקטגוריות' ? undefined : 'הצגת הקטגוריה לאורך זמן'}
                   style={{
                     display: 'flex',
                     alignItems: 'center',
                     gap: '8px',
-                    cursor: slice.name === 'אחר' ? 'default' : 'pointer',
+                    cursor: slice.name === 'יתר הקטגוריות' ? 'default' : 'pointer',
                     padding: '4px 8px',
                     borderRadius: 'var(--radius-sm)',
                     border: 'none',
@@ -512,7 +506,7 @@ export default function MonthlyBreakdown() {
         </Card>
       </motion.div>
 
-      {selectedCategory && subcategoryPieData.slices.length > 0 && (
+      {selectedCategory && (subcategoryPieData.total > 0 || subcategoryPieData.credits > 0) && (
         <motion.div initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} style={{ marginTop: 'var(--space-lg)' }}>
           <div className="section-header-v2">
             <PieChart size={18} />
@@ -520,8 +514,9 @@ export default function MonthlyBreakdown() {
             <span style={{ fontSize: '0.7rem', color: 'var(--text-muted)' }}>לחצו על קטגוריה ברשימה שליד העוגה למעלה כדי להיכנס אליה</span>
           </div>
           <Card className="glass-card" padding="md">
+            <CreditNote pie={subcategoryPieData}/>
             <div className="monthly-pie-grid" style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1.2fr) minmax(0, 1fr)', gap: 'var(--space-lg)', alignItems: 'center' }}>
-              <DonutChart data={subcategoryPieData.slices} total={subcategoryPieData.total} />
+              {subcategoryPieData.total > 0 && <DonutChart data={subcategoryPieData.slices} total={subcategoryPieData.total} />}
               <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {subcategoryPieData.slices.map((slice) => (
                   <div key={slice.name} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '5px 8px' }}>

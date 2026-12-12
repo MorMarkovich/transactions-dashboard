@@ -1,6 +1,5 @@
 import MonthlyActivity from './MonthlyActivity'
 import SettlementNotice from './SettlementNotice'
-import HistoryPlot from './HistoryPlot'
 import Wallet from './Wallet'
 import { useEffect, useState, type FormEvent } from 'react'
 import { ArrowDownLeft, ArrowLeft, ArrowUpRight, Bookmark, ChevronDown, Trash2, Landmark } from 'lucide-react'
@@ -108,6 +107,11 @@ interface ComparisonResult {
   data: MonthOverviewData | null
 }
 
+function validOverview(data: MonthOverviewData | null | undefined, month: string | null): data is MonthOverviewData {
+  return !!data && data.month === month && Number.isFinite(data.total_expenses)
+    && Number.isFinite(data.total_income) && Number.isFinite(data.transaction_count) && Array.isArray(data.categories)
+}
+
 export default function MonthlyPulse(props: Props) {
   const { sessionId, month, overview, loading, dateType, owner, category, subcategories, refreshKey } = props
   const priorMonth = month ? previousMonth(month) : null
@@ -133,18 +137,21 @@ export default function MonthlyPulse(props: Props) {
     return () => controller.abort()
   }, [category, comparisonKey, dateType, owner, priorMonth, sessionId, subcategories])
 
-  const current = !loading && overview?.month === month ? overview : null
+  const current = !loading && validOverview(overview, month) ? overview : null
   const comparison = result?.key === comparisonKey ? result : null
-  const previous = comparison?.data
+  const previous = validOverview(comparison?.data, priorMonth) ? comparison.data : null
+  const selectedItem = props.months?.find(item => item.month === month)
+  const priorItem = props.months?.find(item => item.month === priorMonth)
   const hasPrevious = previous && (previous.transaction_count > 0 || previous.total_income > 0)
-  const repeatedDebits = Boolean(current?.breakdown?.possible_debit_repeats)
-  const currentPartial = repeatedDebits || current?.spending_partial === true || (current?.settlements?.unresolved_cents ?? 0) > 0
-  const priorPartial = Boolean(previous?.breakdown?.possible_debit_repeats) || previous?.spending_partial === true || (previous?.settlements?.unresolved_cents ?? 0) > 0
+  const repeatedDebits = Boolean(current?.breakdown?.possible_debit_repeats || selectedItem?.possible_debit_repeats)
+  const currentPartial = repeatedDebits || selectedItem?.spending_partial === true || current?.spending_partial === true || (current?.settlements?.unresolved_cents ?? 0) > 0
+  const priorPartial = Boolean(previous?.breakdown?.possible_debit_repeats || priorItem?.possible_debit_repeats || priorItem?.spending_partial)
+    || previous?.spending_partial === true || (previous?.settlements?.unresolved_cents ?? 0) > 0
   const comparisonPartial = currentPartial || priorPartial
   const change = current && hasPrevious && !comparisonPartial ? spendingChange(current.total_expenses, previous.total_expenses) : null
   const changes = current && hasPrevious && !comparisonPartial ? categoryChanges(current, previous) : []
   const net = current ? spendingChange(current.total_income, current.total_expenses).amount : 0
-  const repeatedPay = Boolean(current?.breakdown?.possible_salary_repeats)
+  const repeatedPay = Boolean(current?.breakdown?.possible_salary_repeats || selectedItem?.possible_salary_repeats)
   const incomeUsed = current && !repeatedPay && !currentPartial && current.total_income > 0 ? current.total_expenses / current.total_income : null
   const shownChanges = expandedFor === comparisonKey ? changes : changes.slice(0, 3)
   const currentIsOpen = month ? isOpenMonth(month) : false
@@ -210,10 +217,6 @@ export default function MonthlyPulse(props: Props) {
             <div className="finance-spending">
               <strong className="finance-main-amount">{displayAmount(current?.total_expenses)}</strong>
               <span>{current ? `${current.transaction_count.toLocaleString('he-IL')} עסקאות הוצאה` : loading ? 'מעדכנים את הסיכום' : 'אין נתונים לתצוגה'}</span>
-              {futureExpenses > 0 && <span className="finance-spending-future">
-                מתוכן <bdi dir="ltr">{formatCurrency(futureExpenses)}</bdi> שתאריכן בהמשך
-              </span>}
-              {repeatedDebits && <span className="finance-spending-future">נמצאו חיובים דומים בבנק עם ובלי תאריך חיוב. ייתכן שיש כפילות.</span>}
             </div>
           </div>
           <div className="finance-kpis">
@@ -226,8 +229,22 @@ export default function MonthlyPulse(props: Props) {
               {repeatedPay ? <strong>נדרשת בדיקת שכר</strong> : currentPartial ? <strong>{repeatedDebits ? 'נדרשת בדיקת חיובים' : 'לא זמין: סיכום הוצאות חלקי'}</strong> : <strong className={net < 0 ? 'amount-negative' : net > 0 ? 'amount-positive' : undefined}>{displayAmount(current ? net : undefined, true)}</strong>}
             </div>
           </div>
-          {repeatedPay && <p className="pay-warning">נמצאו שורות שכר זהות בתאריך ובסכום. ייתכן שההכנסה נספרה פעמיים.</p>}
           </div>
+          {props.months && props.onSelect && <MonthlyActivity
+            months={props.months.map(item => item.month === month && current ? {
+              ...item,
+              amount: current.total_expenses,
+              income: current.total_income,
+              spending_partial: item.spending_partial || current.spending_partial || Boolean(current.settlements?.unresolved_cents),
+              possible_debit_repeats: current.breakdown?.possible_debit_repeats || item.possible_debit_repeats,
+              possible_salary_repeats: current.breakdown?.possible_salary_repeats || item.possible_salary_repeats,
+            } : item)}
+            selectedMonth={month} onSelect={props.onSelect} onCompare={props.onCompare} loading={loading} />}
+          {futureExpenses > 0 && <p className="pay-warning">
+            מתוך הוצאות החודש, <bdi dir="ltr">{formatCurrency(futureExpenses)}</bdi> הן עסקאות שתאריכן בהמשך.
+          </p>}
+          {repeatedDebits && <p className="pay-warning">נמצאו חיובים דומים בבנק עם ובלי תאריך חיוב. ייתכן שיש כפילות.</p>}
+          {repeatedPay && <p className="pay-warning">נמצאו שורות שכר זהות בתאריך ובסכום. ייתכן שההכנסה נספרה פעמיים.</p>}
           {(current?.spending_partial || Boolean(current?.settlements?.unresolved_cents)) && <SettlementNotice
             key={comparisonKey}
             rows={current?.settlement_comparisons}
@@ -235,7 +252,6 @@ export default function MonthlyPulse(props: Props) {
             filtered={Boolean(owner || category || subcategories.length)}
             billing={dateType === 'billing'}
           />}
-          {props.months && props.onSelect && !currentPartial && <HistoryPlot months={props.months} selected={month} onSelect={props.onSelect}/>}
           <details className="audit-details" open={currentPartial || undefined}>
             <summary><Landmark size={19}/><span>חיובים בעו״ש</span>
               {current?.imported_bank_outflow && !category && !subcategories.length ? displayAmount(current.imported_bank_outflow.posted_debits_cents/100) : <span>ללא סיכום</span>}
@@ -263,9 +279,6 @@ export default function MonthlyPulse(props: Props) {
           </details>
         </section>
         {props.onCards && !category && !subcategories.length && dateType === 'billing' && <Wallet key={JSON.stringify([sessionId,refreshKey,owner,month])} sessionId={sessionId} owner={owner} month={month} onOpen={props.onCards}/>}
-        {currentPartial && props.months && props.onSelect && props.onCompare && <MonthlyActivity
-          months={props.months.map(m=>m.month===month?{...m,spending_partial:true}:m)}
-          selectedMonth={month} onSelect={props.onSelect} onCompare={props.onCompare} />}
       </div>
       <div className="finance-details">
         <div className="finance-panel finance-comparison" aria-busy={Boolean(priorMonth && (!comparison || loading))}>

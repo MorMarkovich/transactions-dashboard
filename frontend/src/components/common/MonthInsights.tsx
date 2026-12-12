@@ -11,8 +11,9 @@ const change = (value: number) => <bdi dir="ltr" className={value > 0 ? 'higher-
 
 export function MonthDifference({ data, basis }: { data: CategoryMonthlyComparisonData; basis: string }) {
   const [pair, setPair] = useState<string[]>([])
-  const closed = data.months.filter(month => !isOpenMonth(month))
-  if (closed.length < 2 || data.partial_months?.some(m => data.months.includes(m))) return null
+  const closed = data.months.filter(month =>
+    !isOpenMonth(month) && !data.partial_months?.includes(month) && Number.isFinite(data.month_totals[month]))
+  if (closed.length < 2) return null
   const a = closed.includes(pair[0]) ? pair[0] : closed[closed.length - 2]
   const b = closed.includes(pair[1]) && pair[1] !== a ? pair[1] : closed.filter(m => m !== a).at(-1)!
   const delta = cents(data.month_totals[b]) - cents(data.month_totals[a])
@@ -50,6 +51,14 @@ export function MonthDifference({ data, basis }: { data: CategoryMonthlyComparis
   </section>
 }
 
+function spendingUncertain(month: RawMonthlyData['months'][number]) {
+  return month.spending_partial || !!month.possible_debit_repeats || !Number.isFinite(month.amount)
+}
+
+function recorded(amount?: number) {
+  return amount == null || !Number.isFinite(amount) ? 'חסר נתון' : money(cents(amount))
+}
+
 export function MonthlyHistory({ months }: RawMonthlyData) {
   const [selection, setSelection] = useState('')
   const item = months.find(m => m.month === selection) ?? months.at(-1)
@@ -62,11 +71,13 @@ export function MonthlyHistory({ months }: RawMonthlyData) {
         <label>חודש עסקה<select value={item.month} onChange={e => setSelection(e.target.value)}>
           {months.map(m => <option key={m.month} value={m.month}>{formatMonthLabel(m.month)}</option>)}
         </select></label>
-        <div className="insight-line">הוצאות שנקלטו{money(cents(item.amount))}</div>
-        <div className="insight-line">הכנסות שנקלטו{item.income == null ? 'חסר נתון' : money(cents(item.income))}</div>
-        {item.spending_partial ? <p role="status">פירוט האשראי חלקי. אי אפשר לחשב את ההפרש.</p> :
-          isOpenMonth(item.month) ? <p>החודש טרם הסתיים.</p> :
-            previous && !previous.spending_partial && <div className="insight-line">שינוי בהוצאות מול החודש הקודם{change(cents(item.amount) - cents(previous.amount))}</div>}
+        <div className="insight-line">הוצאות שנקלטו{recorded(item.amount)}</div>
+        <div className="insight-line">הכנסות שנקלטו{recorded(item.income)}</div>
+        {!!item.possible_salary_repeats && <p role="status">יש חשש לכפל משכורות. ההכנסות מוצגות כפי שנקלטו.</p>}
+        {!!item.possible_debit_repeats && <p role="status">יש חשש לכפל חיובים. ההוצאות מוצגות כפי שנקלטו.</p>}
+        {item.spending_partial && <p role="status">פירוט האשראי חלקי. אי אפשר לחשב את ההפרש.</p>}
+        {isOpenMonth(item.month) ? <p>החודש טרם הסתיים.</p> :
+            previous && !spendingUncertain(item) && !spendingUncertain(previous) && <div className="insight-line">שינוי בהוצאות מול החודש הקודם{change(cents(item.amount) - cents(previous.amount))}</div>}
       </div>
       <HistoryPlot months={months} selected={item.month} onSelect={setSelection}/>
     </section>
@@ -74,9 +85,9 @@ export function MonthlyHistory({ months }: RawMonthlyData) {
       <h2>הכנסות והוצאות לפי חודש עסקה</h2>
       {[...months].reverse().map(m => <button key={m.month} onClick={() => setSelection(m.month)} aria-pressed={item.month === m.month}>
         <strong>{formatMonthLabel(m.month)}</strong>
-        <span>הוצאות {money(cents(m.amount))}</span>
-        <span>הכנסות {m.income == null ? 'חסר נתון' : money(cents(m.income))}</span>
-        <span>{m.spending_partial ? 'פירוט חלקי' : isOpenMonth(m.month) ? 'חודש פתוח' : m.income == null ? 'אין נתון נטו' : <>נטו {money(cents(m.income) - cents(m.amount))}</>}</span>
+        <span>הוצאות {recorded(m.amount)}</span>
+        <span>הכנסות {recorded(m.income)}</span>
+        <span>{m.spending_partial ? 'פירוט חלקי' : m.possible_salary_repeats || m.possible_debit_repeats ? 'חשש לכפל' : isOpenMonth(m.month) ? 'חודש פתוח' : m.income == null || !Number.isFinite(m.income) || !Number.isFinite(m.amount) ? 'אין נתון נטו' : <>נטו {money(cents(m.income) - cents(m.amount))}</>}</span>
       </button>)}
     </section>
   </>

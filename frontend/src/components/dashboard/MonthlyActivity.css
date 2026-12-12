@@ -1,0 +1,108 @@
+.statement-hero .monthly-activity {
+  min-width: 0;
+  border-block-start: 1px solid var(--border);
+  padding-block-start: 10px;
+}
+
+.statement-hero .monthly-activity .desk-title { margin: 0; }
+.statement-hero .monthly-activity .finance-chart-key { align-items: center; margin-block: 1px 5px; }
+.statement-hero .monthly-activity .finance-chart-key button { margin-inline-start: auto; }
+.statement-hero .monthly-activity .finance-text-action { font-size: 13px; min-height: 32px; }
+.statement-hero .monthly-activity .finance-chart { margin: 0; --plot-height: 150px; }
+.statement-hero .monthly-activity .finance-chart-note { margin-block: 4px 0; font-size: 12px; }
+.statement-hero .monthly-activity .finance-axis { margin-block-start: 5px; }
+.statement-hero .monthly-activity .finance-axis span:only-child { margin-top: auto; }
+.statement-hero .monthly-activity .finance-plot button {
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: var(--plot-height) auto;
+  gap: 6px;
+}
+.statement-hero .monthly-activity .finance-plot sup { position: absolute; }
+.statement-hero .monthly-activity .finance-bar-pair {
+  position: relative;
+  min-width: 0;
+  align-items: stretch;
+  padding-inline: 2px;
+  grid-template-columns: repeat(2, minmax(0, 21px));
+}
+
+.monthly-activity .finance-bar-pair::before {
+  position: absolute;
+  content: "";
+  inset-inline: 0;
+  bottom: var(--baseline);
+  border-top: 1px solid var(--text-muted);
+}
+
+.monthly-activity .finance-bar-pair > span { position: relative; }
+.monthly-activity .finance-bar-pair i {
+  position: absolute;
+  inset-inline: 0;
+  overflow: hidden;
+  min-height: 2px;
+  bottom: var(--baseline);
+}
+
+.statement-hero .monthly-activity .finance-bar-pair i[data-direction="negative"] {
+  top: calc(100% - var(--baseline));
+  bottom: auto;
+  border-radius: 0 0 5px 5px;
+}
+
+.statement-hero .monthly-activity .finance-bar-pair i[data-direction="empty"] {
+  bottom: clamp(0%, var(--baseline), 100% - 15px);
+  font-size: 11px;
+  font-style: normal;
+  font-weight: 700;
+  line-height: 15px;
+  text-align: center;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text-primary);
+  border-block-end: 2px solid var(--ember);
+}
+
+.statement-hero .monthly-activity .finance-bar-pair i.finance-income-marker[data-direction="empty"] {
+  border-block-end-color: var(--success);
+}
+
+.statement-hero .monthly-activity .finance-bar-pair i[data-direction="empty"][data-warning] {
+  border-block-end-style: dashed;
+}
+
+.monthly-activity .finance-bar-pair i[data-warning]:not([data-direction="empty"])::after {
+  position: absolute;
+  content: "";
+  inset: 0;
+  background: repeating-linear-gradient(135deg, transparent 0 4px, #ffffff70 4px 7px);
+}
+
+@media (max-width: 850px) {
+  .statement-hero .monthly-activity .finance-chart { --plot-height: 116px; }
+  .statement-hero .monthly-activity .finance-plot { gap: 1px; }
+  .statement-hero .monthly-activity .finance-chart-key { gap: 4px 9px; }
+}
+
+@media (max-width: 370px) {
+  .statement-hero .monthly-activity .finance-plot button { font-size: 10px; }
+  .statement-hero .monthly-activity .finance-chart-key { gap: 4px 6px; font-size: 11px; }
+  .statement-hero .monthly-activity .finance-chart-key button { font-size: 12px; }
+}
+
+/* The workspace's 44px button minimum otherwise overlaps adjacent months on narrow screens. */
+@media (max-width: 410px) {
+  .folio .main-content .statement-hero .monthly-activity .finance-plot button,
+  .folio .main-content .history-plot .history-ticks button[type="button"] {
+    min-width: 0 !important;
+  }
+  .folio .main-content .history-plot .history-ticks button {
+    flex: 1;
+    padding-inline: 0;
+    font-size: 10px;
+  }
+  .history-ticks .tick-full { display: none; }
+}
+
+@media (min-width: 411px) {
+  .history-ticks .tick-short { display: none; }
+}

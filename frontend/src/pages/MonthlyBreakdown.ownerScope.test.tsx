@@ -130,3 +130,16 @@ it('keeps the owner switch reachable even when a person has no expenses', async 
   await user.click(screen.getByRole('button', {name: 'הכל'}))
   await waitFor(() => expect(screen.getByText('עוגת קטגוריות לפי חודש')).toBeVisible())
 })
+
+it('keeps the pie at 100% and reconciles a net credit category separately', async () => {
+  mocked.getCategoryMonthlyComparison.mockResolvedValueOnce({
+    months:['10/2026'], month_totals:{'10/2026':80}, grand_total:80,
+    categories:[100,-20].map((amount,i)=>({
+      name:i ? 'ביגוד' : 'מזון', total:amount,pct_of_grand:amount/80*100,
+      months:{'10/2026':{amount,pct_of_month:amount/80*100,delta_abs:0,delta_pct:0}},
+    })),
+  })
+  renderPage()
+  expect(await screen.findByText(/יתרות זכות מחוץ לתרשים/)).toHaveTextContent(/20\.00.*80\.00/)
+  expect(screen.getByRole('button',{name:/מזון.*100\.0%/})).toBeInTheDocument()
+})

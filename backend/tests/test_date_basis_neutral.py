@@ -184,3 +184,49 @@ def test_avg_transaction_uses_shell_excluded_denominator(client):
     assert body['total_expenses'] == 1000.0
     assert body['expense_count'] == 3
     assert body['avg_transaction'] == 333.33
+
+
+def test_file_and_session_summaries_count_imported_rows_without_double_counting_financing(client):
+    params = {'sessionId': 't-datebasis'}
+    routes.sessions['t-datebasis']['_source_file'] = 'import'
+    info = client.get('/api/session-info', params=params).json()
+    source, = client.get('/api/session-files', params=params).json()['files']
+    metrics = client.get('/api/metrics', params=params).json()
+    assert info['total_rows'] == source['transaction_count'] == 6
+    for totals in (info, source, metrics):
+        assert totals['total_income'] == 10000
+        assert totals['total_expenses'] == 1000
+    assert sum(c['expense_total'] for c in info['categories']) == 1000
+    assert sum(c['income_total'] for c in info['categories']) == 10000
+
+
+def test_legacy_billing_and_transaction_month_fallback_keep_signed_net_refunds(client):
+    rows = [
+        _row('2026-03-30', -11.23, 'Purchase', 'שונות', billing='2026-04-02'),
+        _row('2026-04-02', 11.23, 'Refund', 'שונות', billing='2026-04-02'),
+        _row('2026-05-14', 0.07, 'Refund', 'שונות', billing='2026-05-14'),
+        _row('2026-06-19', 123.45, 'העברת שכר', 'שונות', bank=True),
+    ]
+    rows[-1]['חודש'] = ''
+    routes.sessions['t-datebasis'] = pd.DataFrame(rows)
+    params = dict(sessionId='t-datebasis', date_type='billing', include_income=True)
+    months = client.get('/api/charts/v2/monthly', params=params).json()['months']
+    assert months == [
+        dict(month='04/2026', amount=0, income=0),
+        dict(month='05/2026', amount=-0.07, income=0),
+        dict(month='06/2026', amount=0, income=123.45),
+    ]
+    for entry in reversed(months):
+        p = dict(params, month=entry['month'])
+        for path in ('/api/charts/v2/month-overview', '/api/transactions'):
+            result = client.get(path, params=p).json()
+            assert result['total_income'] == entry['income']
+            assert result['total_expenses'] == entry['amount']
+    assert routes.sessions['t-datebasis'].iloc[-1]['קטגוריה'] == 'שונות'
+
+
+def test_missing_owner_metadata_does_not_return_everyones_rows(client):
+    frame = routes.sessions['t-datebasis']
+    frame.loc[0, '_owner'] = ' JoINt '
+    assert len(routes._filter_owner(frame, 'משותף')) == 1
+    assert routes._filter_owner(frame.drop(columns='_owner'), 'A').empty

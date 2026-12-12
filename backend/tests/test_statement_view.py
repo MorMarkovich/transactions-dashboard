@@ -53,6 +53,15 @@ def test_suspected_bank_repeats_warn_without_removing_amounts():
             assert result['breakdown'] == {'debits_cents': 184000, 'refunds_cents': 0,
                                            'possible_salary_repeats': 1, 'possible_debit_repeats': 1}
             assert result['total_income'] == 4400 and result['total_expenses'] == 1840
+            assert [cat['name'] for cat in result['categories'] if cat['income']] == ['משכורת']
+            income = c.get('/api/income-analysis', params={'sessionId': sid}).json()
+            assert income['total'] == 4400 and income['possible_salary_repeats'] == 1
+            for basis in ('billing', 'transaction'):
+                params = dict(sessionId=sid, include_income=True, date_type=basis)
+                assert c.get('/api/charts/v2/monthly', params=params).json()['months'] == [
+                    dict(month='06/2026', amount=1840, income=4400,
+                         possible_salary_repeats=1, possible_debit_repeats=1)
+                ]
         finally:
             _remove_session(sid)
 
@@ -158,5 +167,48 @@ def test_one_partial_cycle_does_not_erase_unaffected_periods_or_bridge_the_gap()
             assert result['categories'][0]['months']['08/2026']['delta_abs'] == 0
             series = client.get('/api/charts/v2/industry-monthly', params=params).json()
             assert series['months'] == ['06/2026', '08/2026']
+        finally:
+            _remove_session(sid)
+
+
+def test_income_analysis_tracks_dashboard_month_and_repeat_flags_on_selected_basis():
+    # One explicit December value date and one missing date. Both retain the
+    # January income attribution and the original December posting date.
+    rows = [row(2100.05, 'העברת שכר', _is_bank_row=True, _provider='discount',
+                _income_shifted=True, תאריך='2026-12-31', תאריך_חיוב=bill, חודש='01/2027')
+            for bill in ('2026-12-31', None)]
+    with TestClient(app) as client:
+        sid = client.post('/api/restore-session', json={'transactions': rows}).json()['session_id']
+        try:
+            params = dict(sessionId=sid)
+            path = '/api/income-analysis'
+            default = client.get(path, params=params).json()
+            assert client.get(path, params=dict(params, date_type='invalid')).status_code == 422
+            for basis, expected in [('transaction', {'01/2027': 4200.10}),
+                                    ('billing', {'12/2026': 2100.05, '01/2027': 2100.05})]:
+                query = dict(params, date_type=basis)
+                income = client.get(path, params=query).json()
+                if basis == 'transaction':
+                    assert income == default
+                assert {m['name']: m['value'] for m in income['months']} == expected
+                assert income.get('possible_salary_repeats', 0) == (1 if basis == 'transaction' else 0)
+                assert income['total'] == 4200.10
+                series = client.get('/api/charts/v2/monthly', params=dict(query, include_income=True)).json()['months']
+                assert {m['month']: m['income'] for m in series} == expected
+                for point in series:
+                    month = point['month']
+                    filtered = dict(query, month=month)
+                    detail = client.get(path, params=filtered).json()
+                    overview = client.get('/api/charts/v2/month-overview', params=filtered).json()
+                    assert detail['total'] == overview['total_income'] == point['income']
+                    assert all(r['month'] == month and r['date'].startswith('2026-12-31')
+                               for r in detail['transactions'])
+                    key = 'possible_salary_repeats'
+                    assert detail.get(key, 0) == overview['breakdown'][key] == point.get(key, 0)
+            assert client.get(path, params=dict(params, month='12/2026')).json()['count'] == 0
+            posted = client.get(path, params=dict(params, month='12/2026', date_type='posted')).json()
+            assert posted['total'] == 4200.10 and posted['possible_salary_repeats'] == 1
+            assert all(t['month'] == '12/2026' for t in posted['transactions'])
+            assert client.get(path, params=params).json() == default
         finally:
             _remove_session(sid)

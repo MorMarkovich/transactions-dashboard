@@ -17,6 +17,7 @@ interface Props {
 }
 export default function ActivityFeed({sessionId,month,owner,dateType,category,subcategories,onOpen,onAll}: Props) {
   const [transactions,setRows]=useState<Transaction[] | null>()
+  const [retry,setRetry]=useState(0)
   const [filter,setFilter]=useState<'all'|'refund'|'settled'>('all')
   useEffect(()=>{
     if(!month) return
@@ -29,11 +30,11 @@ export default function ActivityFeed({sessionId,month,owner,dateType,category,su
     }
     load(month).catch(()=>{if(!ctrl.signal.aborted) setRows(null)})
     return ()=>ctrl.abort()
-  },[sessionId,month,owner,dateType,category,subcategories,filter])
+  },[sessionId,month,owner,dateType,category,subcategories,filter,retry])
   return <section className="activity-pane">
     <div className="desk-title"><h2>תנועות אחרונות</h2><button aria-label="עסקאות החודש וייצוא" disabled={!month} onClick={onAll}>כל העסקאות <ArrowLeft size={16}/></button></div>
     <div className="view-pills">{([['all','עסקאות'],['refund','זיכויים'],['settled','חיובי אשראי בבנק']] as const).map(([value,text])=>
-      <button type="button" aria-pressed={filter===value} key={value} onClick={()=>{if(value!==filter){setRows(undefined);setFilter(value)}}}>{text}</button>)}</div>
+      <button type="button" disabled={!month} aria-pressed={filter===value} key={value} onClick={()=>{if(value!==filter){setRows(undefined);setFilter(value)}}}>{text}</button>)}</div>
     {transactions?.map((tx,i)=><button key={tx.id??i} className="feed-row" onClick={()=>onOpen(tx)}>
       <ActivityIcon category={tx.קטגוריה} name={tx.תיאור} bank={!!tx._settlement_status}/>
       <span><strong>{tx.תיאור}</strong><small>{tx._owner==='joint'?'משותף':tx._owner} {tx._settlement_status && tx._settlement_status!=='bank_only'?'· לא נוסף להוצאות':tx._is_refund?'· זיכוי':''}</small></span>
@@ -41,5 +42,6 @@ export default function ActivityFeed({sessionId,month,owner,dateType,category,su
       <bdi dir="ltr" className={tx.סכום>0?'amount-positive':''}>{formatCurrency(tx.סכום,true)}</bdi>
     </button>)}
     {!transactions?.length && <p>{!month?'אין חודש נבחר':transactions===null?'טעינת התנועות נכשלה':transactions?'אין תנועות מהסוג הזה בחודש הנבחר':'טוענים…'}</p>}
+    {month && transactions===null && <button type="button" onClick={()=>{setRows(undefined);setRetry(n=>n+1)}}>נסו שוב</button>}
   </section>
 }

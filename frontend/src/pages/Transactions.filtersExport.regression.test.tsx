@@ -1,7 +1,7 @@
 // Domain-3 audit: transaction filters & exports (synthetic, local).
 // These tests assert CORRECT behavior. Failures demonstrate live bugs in main.
 import { render, screen, fireEvent, waitFor } from '@testing-library/react'
-import { MemoryRouter } from 'react-router-dom'
+import { Link, MemoryRouter } from 'react-router-dom'
 import { vi, describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest'
 import Transactions from './Transactions'
 import { FilterProvider, useDashboardFilters } from '../context/FilterContext'
@@ -24,6 +24,7 @@ vi.mock('../services/supabaseApi', () => ({
 
 vi.mock('../services/api', () => ({
   transactionsApi: {
+    getOwners: vi.fn().mockResolvedValue([]),
     getCategories: vi.fn().mockResolvedValue(['מזון', 'שונות']),
     getCategoryCatalog: vi.fn().mockResolvedValue({ subcategories: {} }),
     scopeSession: vi.fn().mockImplementation(async (id: string) => id),
@@ -213,4 +214,53 @@ it('sorts all pages and exports the same ordering', async () => {
   await waitFor(() => expect(api.exportTransactions).toHaveBeenCalled())
   expect(api.exportTransactions.mock.calls[0][1]).toMatchObject({sort_by: 'סכום', sort_order: 'asc'})
   download.mockRestore()
+})
+
+it('entering a dashboard month from the same route never intersects the previous date chip', async () => {
+  render(<MemoryRouter initialEntries={['/transactions?session_id=s1']}>
+    <FilterProvider>
+      <Link to="/transactions?session_id=s1&month=05%2F2026&date_type=billing">Monthly</Link>
+      <Transactions/>
+    </FilterProvider>
+  </MemoryRouter>)
+  fireEvent.click(screen.getByRole('button', {name:'היום'}))
+  await waitFor(() => expect(lastCallFilters().start_date).toBeTruthy())
+  fireEvent.click(screen.getByText('Monthly'))
+  await waitFor(() => expect(lastCallFilters().month).toBe('05/2026'))
+  expect(lastCallFilters().start_date).toBeUndefined()
+  expect(lastCallFilters().end_date).toBeUndefined()
+})
+
+it('rejects a malformed month instead of fetching all periods', async () => {
+  render(<MemoryRouter initialEntries={['/transactions?session_id=s1&month=13%2F2026&date_type=billing']}>
+    <FilterProvider><Transactions/></FilterProvider>
+  </MemoryRouter>)
+  expect(screen.getByRole('alert')).toHaveTextContent(/חודש/)
+  expect(api.getTransactions).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', {name:'הצגת כל החודשים'}))
+  await waitFor(() => expect(api.getTransactions).toHaveBeenCalled())
+})
+
+it('preserves the ledger kind and the billing month across owners', async () => {
+  vi.mocked(transactionsApi.getOwners).mockResolvedValueOnce(['A','B'])
+  vi.mocked(transactionsApi.scopeSession).mockImplementationOnce(async id=>id).mockImplementationOnce(async id=>id).mockImplementationOnce(async (id,owner) => id+'::'+owner)
+  render(<MemoryRouter initialEntries={['/transactions?session_id=s1&month=05%2F2026&date_type=billing']}>
+    <FilterProvider><Transactions/></FilterProvider>
+  </MemoryRouter>)
+  fireEvent.click(await screen.findByRole('button',{name:'זיכויים'}))
+  await waitFor(() => expect(lastCallFilters().ledger_kind).toBe('refunds'))
+  fireEvent.click(screen.getByRole('button',{name:'B'}))
+  await waitFor(() => expect(api.getTransactions.mock.calls.at(-1)?.[0]).toBe('s1::B'))
+  expect(lastCallFilters()).toMatchObject({month:'05/2026', date_type:'billing', ledger_kind:'refunds'})
+})
+
+it('does not relabel the previous results when the active request is cancelled', async () => {
+  vi.spyOn(console,'error').mockImplementation(()=>{})
+  renderPage()
+  await screen.findAllByText('סופר')
+  api.getTransactions.mockRejectedValueOnce(Object.assign(new Error('cancelled'),{name:'CanceledError'}))
+  fireEvent.click(screen.getByRole('button',{name:'זיכויים'}))
+  await waitFor(() => expect(api.getTransactions).toHaveBeenCalledTimes(2))
+  expect(screen.queryAllByText('סופר')).toHaveLength(0)
+  expect(screen.getByRole('alert')).toHaveTextContent(/לא ניתן לטעון/)
 })

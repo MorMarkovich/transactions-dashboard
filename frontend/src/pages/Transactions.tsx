@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useLocation, useSearchParams } from 'react-router-dom'
 import { Receipt, Hash, DollarSign, Calculator, TrendingDown, TrendingUp, ArrowDownRight, ArrowUpRight, BarChart3, ChevronDown } from 'lucide-react'
 import TransactionsTable, { type LedgerSort } from '../components/table/TransactionsTable'
 import TransactionDrawer from '../components/table/TransactionDrawer'
@@ -87,21 +87,36 @@ const DATE_CHIPS: DateChip[] = [
 // ---------------------------------------------------------------------------
 // Component
 // ---------------------------------------------------------------------------
+type LedgerKind = NonNullable<TransactionFilters['ledger_kind']>
+
 export default function Transactions() {
-  const [searchParams] = useSearchParams()
+  const [searchParams, setSearchParams] = useSearchParams()
   const { owner } = useDashboardFilters()
-  // Clearing the dashboard month must not remount the table and discard
-  // the date range just selected. Owner changes still reset the scope.
-  const scope = JSON.stringify([searchParams.get('session_id'), owner])
-  return <TransactionsView key={scope} />
+  const [kind,setKind] = useState<LedgerKind>('all')
+  const {key, state} = useLocation()
+  const entry = state?.ledgerEntry ?? key
+  const month = searchParams.get('month')
+  const basis = searchParams.get('date_type')
+  if (month !== null && (!/^(0[1-9]|1[0-2])\/\d{4}$/.test(month) || (basis !== null && basis !== 'billing' && basis !== 'transaction'))) {
+    return <p role="alert">החודש או סוג התאריך בקישור אינם תקינים. <button type="button" onClick={() => {
+      const next = new URLSearchParams(searchParams)
+      next.delete('month')
+      next.delete('date_type')
+      setSearchParams(next, {replace:true})
+    }}>הצגת כל החודשים</button></p>
+  }
+
+  // New links restore their own filters. A date chip clears the month inside
+  // the current entry so its range survives the URL change.
+  const scope = JSON.stringify([searchParams.get('session_id'), owner, entry])
+  return <TransactionsView key={scope} entry={entry} kind={kind} setKind={setKind}/>
 }
 
-function TransactionsView() {
+function TransactionsView({entry,kind,setKind}: {entry:string;kind:LedgerKind;setKind:(kind:LedgerKind)=>void}) {
   const [searchParams, setSearchParams] = useSearchParams()
   const categoryColor = useCategoryColor()
   const sessionId = searchParams.get('session_id')
-  const requestedMonth = searchParams.get('month')
-  const month = requestedMonth && /^(0[1-9]|1[0-2])\/\d{4}$/.test(requestedMonth) ? requestedMonth : null
+  const month = searchParams.get('month')
   const monthBasis = searchParams.get('date_type') === 'billing' ? 'billing' : 'transaction'
   const { category, subcategories, setCategory, setSubcategories, clearFilters, owner } = useDashboardFilters()
 
@@ -190,7 +205,6 @@ function TransactionsView() {
 
   const [sort,setSort] = useState<LedgerSort>()
   const [settlements,setSettlements] = useState<TransactionResponse['settlements']>()
-  const [kind,setKind] = useState<NonNullable<TransactionFilters['ledger_kind']>>('all')
   const apiFilters = useMemo(() => ({
     hide_salary: true,
     ...sort,
@@ -271,6 +285,7 @@ function TransactionsView() {
 
       try {
         const scopedId = await transactionsApi.scopeSession(sessionId, owner, controller.signal, category, subcategories)
+        if (controller.signal.aborted) return
         const response = await transactionsApi.getTransactions(
           scopedId,
           { ...apiFilters, page, page_size: pageSize },
@@ -294,8 +309,8 @@ function TransactionsView() {
         setDateFrom(response.date_from ?? null)
         setDateTo(response.date_to ?? null)
       } catch (err: unknown) {
-        if ((err instanceof DOMException && err.name === 'AbortError') || (err as { name?: string })?.name === 'CanceledError') return
-        if (typeof err === 'object' && err !== null && 'name' in err && (err as { name: string }).name === 'CanceledError') return
+        // Only our cleanup can safely discard a cancellation. Otherwise the
+        // previous rows would be relabeled as the newly requested filter.
         if (controller.signal.aborted) return
         setTotal(0)
         setTransactions([])
@@ -339,9 +354,9 @@ function TransactionsView() {
       next.delete('month')
       next.delete('date_type')
       return next
-    }, { replace: true })
+    }, { replace: true, state: { ledgerEntry: entry } })
     setPage(1)
-  }, [month, setSearchParams])
+  }, [entry, month, setSearchParams])
 
   const handleFilterChange = useCallback(
     (newFilters: { search?: string; category?: string; startDate?: string; endDate?: string; minAmount?: number; maxAmount?: number }) => {

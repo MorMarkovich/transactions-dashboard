@@ -17,29 +17,40 @@ def _total(series):
     return None if None in values else sum(values)
 
 
+def _repeat_keys(frame):
+    # Monthly series carry a grouping key; single-month overviews are already scoped.
+    return [k for k in ('_month', '_owner', '_provider', 'תאריך', 'תיאור', 'סכום') if k in frame]
+
+
+def possible_salary_repeats(scoped):
+    """Warn, but never deduplicate or reassign an owner on resemblance alone."""
+    salary = scoped.loc[salary_income_mask(scoped)]
+    return salary.loc[salary.duplicated(subset=_repeat_keys(salary))] if not salary.empty else salary
+
+
+def possible_debit_repeats(expenses):
+    """An imputed bank debit with a matching, explicitly dated counterpart."""
+    if '_is_bank_row' not in expenses or '_billing_date_imputed' not in expenses:
+        return expenses.iloc[0:0]
+    debits = expenses.loc[expenses['_is_bank_row'].eq(True) & expenses['סכום'].lt(0)]
+    imputed = debits['_billing_date_imputed'].eq(True)
+    if not imputed.any() or imputed.all():
+        return expenses.iloc[0:0]
+    keys = _repeat_keys(debits)
+    return debits.loc[imputed, keys].merge(debits.loc[~imputed, keys].drop_duplicates(), on=keys)
+
+
 def spending_breakdown(scoped):
     """Use the dashboard's own inclusion rules, in agorot."""
-    expenses = spending_rows(drop_neutral_financing(scoped))
+    active = drop_neutral_financing(scoped)
+    expenses = spending_rows(active)
     values = expenses['_net_expense']
     if _total(values) is None:
         return None
-    salary = scoped[salary_income_mask(scoped)]
-    # Warn, but never deduplicate or reassign an owner on resemblance alone.
-    keys = [k for k in ['_owner', '_provider', 'תאריך', 'תיאור', 'סכום'] if k in salary]
-    repeats = salary.duplicated(subset=keys) if keys else []
-    bank = expenses[expenses['_is_bank_row'].eq(True)] if '_is_bank_row' in expenses else expenses.iloc[0:0]
-    repeated_debits = 0
-    if not bank.empty and '_billing_date_imputed' in bank:
-        debits = bank[bank['סכום'] < 0]
-        explicit = debits[~debits['_billing_date_imputed'].eq(True)]
-        imputed = debits[debits['_billing_date_imputed'].eq(True)]
-        if not explicit.empty and not imputed.empty:
-            grouped = imputed[keys].merge(explicit[keys].drop_duplicates(), how='inner', on=keys)
-            repeated_debits = len(grouped)
     return {'debits_cents': _total(values[values > 0]),
             'refunds_cents': -_total(values[values < 0]),
-            'possible_debit_repeats': repeated_debits,
-            'possible_salary_repeats': int(sum(repeats))}
+            'possible_debit_repeats': len(possible_debit_repeats(expenses)),
+            'possible_salary_repeats': len(possible_salary_repeats(active))}
 
 
 def statement_view(df):

@@ -85,7 +85,7 @@ export default function Trends() {
         if (signal.aborted) return
         const [trendRes, statsRes] = await Promise.all([
           transactionsApi.getMonthlyChartV2(scoped, 'transaction', signal, true),
-          transactionsApi.getTrendStats(scoped, signal),
+          transactionsApi.getTrendStats(scoped, signal).catch(() => null),
         ])
 
         if (signal.aborted) return
@@ -170,7 +170,11 @@ export default function Trends() {
       />
 
       {dashboardCategory && <p>{[dashboardCategory, ...subcategories].join(' · ')}</p>}
-      {trendStats && trendData && !trendData.months.some(m=>m.spending_partial) && (
+      {trendData && trendData.months.some(m => m.spending_partial || m.possible_debit_repeats) ?
+        <p role="status">בחלק מהחודשים יש פירוט חסר או חשש לכפל חיובים. סטטיסטיקות ההוצאות לתקופה כולה לא מוצגות.</p> :
+        trendData && trendData.months.length > 0 && !trendStats &&
+          <p role="status">טעינת הסטטיסטיקות נכשלה. <button type="button" onClick={() => setRetryNonce(n => n + 1)}>נסו שוב</button></p>}
+      {trendStats && trendData && trendData.months.length > 0 && !trendData.months.some(m => m.spending_partial || m.possible_debit_repeats) && (
         <WorkspaceMetrics label="סיכום מגמות" metrics={STAT_CARDS.map(card => ({
           label: card.label,
           value: card.formatter(card.getNumericValue(trendStats)),

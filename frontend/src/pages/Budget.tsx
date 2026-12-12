@@ -200,11 +200,11 @@ export default function Budget() {
   // Category spending map
   const categorySpending = useMemo(() => {
     const map = new Map<string, number>()
-    if (donutData?.categories) {
+    if (!allCategoryTotals.length && donutData?.categories) {
       donutData.categories.forEach((c) => map.set(c.name, c.value))
     }
     // The donut only holds the top 10; the snapshot has every category
-    allCategoryTotals.forEach((c) => { if (!map.has(c.name)) map.set(c.name, c.total) })
+    allCategoryTotals.forEach((c) => map.set(c.name, c.total))
     return map
   }, [donutData, allCategoryTotals])
 
@@ -282,6 +282,9 @@ export default function Budget() {
     [goals, ownerId],
   )
 
+  const filters = [owner === 'joint' ? 'משותף' : owner, dashboardCategory, ...subcategories].filter(Boolean)
+  const hideComparisons = loadError || !metrics?.total_transactions || metrics.spending_partial || filters.length > 0
+
   // ── No session ──────────────────────────────────────────────────────
   if (!sessionId) {
     return (
@@ -311,6 +314,7 @@ export default function Budget() {
       {/* ─── Header ─────────────────────────────────────────────────── */}
       <PageHeader title="תקציב" subtitle="הגדרת יעדי תקציב ומעקב · ההוצאה מצטברת על כל תקופת הנתונים" icon={Target} />
 
+      {filters.length > 0 && <p role="status">סינון פעיל · {filters.join(' · ')}. יתרה מול כלל היעדים לא מוצגת בסינון הזה.</p>}
       {sessionId && !loadError && <MonthPlan sessionId={sessionId} goals={goals}/>}
       {/* ─── Load error: never present missing spend data as zeros ─── */}
       {loadError && (
@@ -329,6 +333,8 @@ export default function Budget() {
         </Card>
       )}
 
+      {metrics?.spending_partial && <p role="status">פירוט ההוצאות לתקופה חלקי. הסכומים כוללים רק עסקאות שנקלטו. יתרה וניצול תקציב לתקופה לא מוצגים.</p>}
+      {metrics && !metrics.total_transactions && !metrics.spending_partial && <p role="status">אין תנועות בסינון הזה.</p>}
       {goals.length > 0 && (
         <div className="budget-overview">
           <h2 className="all-period-label">כל תקופת הנתונים</h2>
@@ -336,17 +342,17 @@ export default function Budget() {
             { label: 'תקציב כולל', value: formatCurrency(budgetSummary.totalBudget), icon: PiggyBank },
             {
               label: 'ניצול תקציב',
-              value: loadError ? '—' : formatPercent(Math.min(budgetSummary.utilization, 999)),
+              value: hideComparisons ? '—' : formatPercent(Math.min(budgetSummary.utilization, 999)),
               icon: TrendingUp,
             },
             {
-              label: loadError ? 'לא זמין' : budgetSummary.remaining >= 0 ? 'נותר' : 'חריגה',
-              value: loadError ? '—' : formatCurrency(Math.abs(budgetSummary.remaining)),
-              icon: loadError || budgetSummary.remaining < 0 ? AlertTriangle : CheckCircle,
-              tone: loadError ? undefined : budgetSummary.remaining >= 0 ? 'positive' : 'negative',
+              label: hideComparisons ? 'לא זמין' : budgetSummary.remaining >= 0 ? 'נותר' : 'חריגה',
+              value: hideComparisons ? '—' : formatCurrency(Math.abs(budgetSummary.remaining)),
+              icon: hideComparisons || budgetSummary.remaining < 0 ? AlertTriangle : CheckCircle,
+              tone: hideComparisons ? undefined : budgetSummary.remaining >= 0 ? 'positive' : 'negative',
             },
           ]} />
-          {!loadError && (
+          {!hideComparisons && (
             <div className="budget-health">
               <RadialProgress
                 value={overallBudgetHealth}
@@ -472,7 +478,7 @@ export default function Budget() {
           {goals.map((goal, idx) => {
             const spent = categorySpending.get(goal.category) ?? 0
             const pct = goal.limit > 0 ? (spent / goal.limit) * 100 : 0
-            const isOver = pct > 100
+            const isOver = !hideComparisons && pct > 100
             const isWarning = pct > 80 && !isOver
 
             return (
@@ -508,9 +514,9 @@ export default function Budget() {
 
                   {/* Radial Progress + Stats */}
                   <div style={{ display: 'flex', alignItems: 'center', gap: '16px', marginBottom: '12px' }}>
-                    <RadialProgress
-                      value={loadError ? 0 : Math.min(100, (spent / goal.limit) * 100)}
-                      showValue={!loadError}
+                    {!hideComparisons && <RadialProgress
+                      value={Math.max(0, Math.min(100, pct))}
+                      showValue
                       size={80}
                       color={
                         isOver
@@ -519,7 +525,7 @@ export default function Budget() {
                           ? 'var(--warning)'
                           : 'var(--success)'
                       }
-                    />
+                    />}
                     <div style={{ flex: 1 }}>
                       <div style={{ marginBottom: '6px' }}>
                         <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '2px' }}>הוצאה</div>
@@ -530,7 +536,7 @@ export default function Budget() {
                             color: isOver ? 'var(--accent-danger, #ef4444)' : 'var(--text-primary)',
                           }}
                         >
-                          {loadError ? '—' : formatCurrency(spent)}
+                          {loadError || !metrics?.total_transactions || (dashboardCategory && dashboardCategory !== goal.category) ? '—' : formatCurrency(spent)}
                         </span>
                       </div>
                       <div>
@@ -544,9 +550,9 @@ export default function Budget() {
 
                   {/* Status badge */}
                   <div style={{ marginTop: '10px', display: 'flex', alignItems: 'center', gap: '6px' }}>
-                    {loadError ? (
+                    {hideComparisons ? (
                       <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-muted)' }}>
-                        אין נתוני הוצאות לחישוב
+                        {loadError || !metrics?.total_transactions ? 'אין נתוני הוצאות לחישוב' : 'אין יתרה לחישוב לפי הנתונים המוצגים'}
                       </span>
                     ) : isOver ? (
                       <>
@@ -600,7 +606,7 @@ export default function Budget() {
               }}
             >
               <div>
-                <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>הוצאות כולל</div>
+                <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>הוצאות שנקלטו</div>
                 <AnimatedNumber
                   value={metrics.total_expenses}
                   formatter={formatCurrency}
@@ -608,7 +614,7 @@ export default function Budget() {
                 />
               </div>
               <div>
-                <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>הכנסות כולל</div>
+                <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>הכנסות שנקלטו</div>
                 <AnimatedNumber
                   value={metrics.total_income}
                   formatter={formatCurrency}
@@ -616,7 +622,7 @@ export default function Budget() {
                 />
               </div>
               <div>
-                <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>ממוצע לעסקה</div>
+                <div style={{ fontSize: '0.75rem', color: 'var(--text-muted)', marginBottom: '4px' }}>ממוצע לעסקה שנקלטה</div>
                 <AnimatedNumber
                   value={metrics.average_transaction}
                   formatter={formatCurrency}

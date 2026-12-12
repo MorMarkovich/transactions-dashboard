@@ -458,3 +458,12 @@ describe('budget state integrity - filter consistency', () => {
     expect(stored[0].category).toBe('מזון')
   })
 })
+
+it('suppresses all-time balances and progress when spending is partial', async () => {
+  mockGetMetrics.mockResolvedValue({ ...METRICS, spending_partial:true })
+  localStorage.setItem(USER_KEY, JSON.stringify([{ id:'g1', category:'מזון', limit:1000 }]))
+  renderBudget()
+  await screen.findByText(/פירוט ההוצאות לתקופה חלקי/)
+  expect(document.body.textContent).not.toMatch(/נותרו|חריגה של|ממוצע ניצול ליעד/)
+  expect(document.body.textContent).toContain('800')
+})
