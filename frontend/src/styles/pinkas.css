@@ -290,39 +290,61 @@ body { background: var(--workspace-canvas); }
   .pinkas-workspace .orbit-brand strong { color: var(--text-primary); }
   .pinkas-workspace .orbit-brand > .pinkas-mark { display: grid; margin: 0; color: var(--accent); }
   .pinkas-workspace .orbit-tools button { border-radius: 9px; }
-  .orbit-account-menu { position: relative; }
-  .orbit-account-menu > summary { cursor: pointer; list-style: none; }
-  .orbit-account-menu > summary::-webkit-details-marker { display: none; }
-  .orbit-account-menu[open] > summary { background: var(--accent-muted); border-color: var(--accent); }
-  .orbit-account-actions {
-    position: absolute;
-    inset-block-start: calc(100% + 8px);
-    inset-inline-end: 0;
-    width: min(210px, calc(100vw - 32px));
-    padding: 5px;
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    background: var(--bg-card);
-    box-shadow: 0 8px 24px rgb(0 0 0 / .18);
-  }
-  .pinkas-workspace .orbit-account-actions :is(a, button) {
-    display: flex;
-    align-items: center;
-    justify-content: start;
-    gap: 9px;
-    width: 100%;
-    height: auto;
-    min-height: 44px;
-    padding: 6px 10px;
-    border: 0;
-    border-radius: 8px;
-    color: var(--text-primary);
-    font-size: 14px;
-    text-decoration: none;
-  }
-  .pinkas-workspace .orbit-account-actions :is(a, button):hover { background: var(--bg-card-hover); }
-  .pinkas-workspace .orbit-account-actions .orbit-account-sign-out:hover { color: var(--danger); }
 }
+
+/* Keep the popup out of the shared topbar layout at every viewport width. */
+.orbit-account-menu { position: relative; }
+.orbit-account-menu > summary { cursor: pointer; list-style: none; }
+.orbit-account-menu > summary::-webkit-details-marker { display: none; }
+.orbit-account-menu[open] > summary > svg { transform: rotate(180deg); }
+.orbit-account-menu :is(summary, a, button):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.orbit-account-actions {
+  position: absolute;
+  inset-block-start: calc(100% + 8px);
+  inset-inline-end: 0;
+  z-index: 1;
+  width: min(216px, calc(100vw - 32px));
+  max-height: calc(100dvh - 88px);
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-card);
+  box-shadow: 0 10px 28px rgb(0 0 0 / .14), 0 2px 5px rgb(0 0 0 / .05);
+}
+.pinkas-workspace .orbit-account-actions :is(a, button) {
+  display: flex;
+  align-items: center;
+  justify-content: start;
+  gap: 9px;
+  width: 100%;
+  height: auto;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 8px;
+  color: var(--text-primary);
+  font-size: 14px;
+  font-weight: 500;
+  text-decoration: none;
+}
+.orbit-account-actions > a {
+  margin-block-end: 7px;
+  position: relative;
+}
+.orbit-account-actions > a::after {
+  content: "";
+  position: absolute;
+  inset-inline: 10px;
+  inset-block-end: -4px;
+  border-block-end: 1px solid var(--border);
+}
+.pinkas-workspace .orbit-account-actions :is(a, button):is(:hover, :focus-visible) { background: var(--bg-input); }
+.pinkas-workspace .orbit-account-actions .orbit-account-sign-out:hover { color: var(--danger); }
+
 @media (min-width: 1200px) { .pinkas-workspace .pulse-comparison { margin-top: 58px; } }
 @media (max-width: 460px) {
   .pinkas-workspace .orbit-kpi { padding-inline: 12px; }

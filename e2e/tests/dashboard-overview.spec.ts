@@ -319,6 +319,45 @@ test('bank-posted outflow stays separate from spending and shows its breakdown',
   await info.attach('bank-reconciliation-chart', { body: await chart.screenshot(), contentType: 'image/png' })
 })
 
+test('account actions open below the avatar without moving the topbar or clipping either action', async ({ page, isMobile }) => {
+  await page.setViewportSize(isMobile ? { width: 320, height: 640 } : { width: 1672, height: 800 })
+  await openOverview(page)
+  const header = page.getByRole('banner')
+  const trigger = header.getByLabel(/תפריט חשבון/)
+  const panel = header.locator('.orbit-account-actions')
+  const settings = panel.getByRole('link', { name: 'הגדרות חשבון' })
+  const signOut = panel.getByRole('button', { name: 'התנתק', exact: true })
+  await expect(panel).toBeHidden()
+  await expect(trigger).toBeVisible()
+  await page.evaluate(() => document.fonts.ready)
+  const closed = await trigger.boundingBox()
+  await trigger.click()
+  await expect(settings).toBeVisible()
+  await expect(signOut).toBeVisible()
+  expect(await trigger.boundingBox()).toEqual(closed)
+  await expect(trigger).toBeInViewport({ ratio: 1 })
+  await expect(panel).toBeInViewport({ ratio: 1 })
+  const popup = (await panel.boundingBox())!
+  expect(popup.y).toBeGreaterThanOrEqual(closed!.y + closed!.height)
+  for (const action of [settings, signOut]) {
+    const bounds = (await action.boundingBox())!
+    expect(bounds.x).toBeGreaterThanOrEqual(popup.x)
+    expect(bounds.y).toBeGreaterThanOrEqual(popup.y)
+    expect(bounds.x + bounds.width).toBeLessThanOrEqual(popup.x + popup.width)
+    expect(bounds.y + bounds.height).toBeLessThanOrEqual(popup.y + popup.height)
+    expect(bounds.height).toBeGreaterThanOrEqual(44)
+    await action.click({ trial: true })
+  }
+  await signOut.focus()
+  await page.keyboard.press('Escape')
+  await expect(panel).toBeHidden()
+  await expect(trigger).toBeFocused()
+  await trigger.click()
+  await settings.click()
+  await expect(page).toHaveURL(/\/account\?session_id=overview-demo$/)
+  await expect(panel).toBeHidden()
+})
+
 test('workspace rail keeps data navigation and file upload reachable at short heights', async ({ page, isMobile }) => {
   await page.setViewportSize(isMobile ? { width: 390, height: 620 } : { width: 1280, height: 680 })
   await openOverview(page)
