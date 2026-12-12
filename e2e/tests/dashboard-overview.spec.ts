@@ -302,6 +302,6 @@ test('bank-posted outflow stays separate from spending and shows its breakdown',
   await bank.click()
   await expect(overview.getByText('12,000.00', { exact: false })).toBeVisible()
   await expect(overview.getByText('3,650.01', { exact: false })).toBeVisible()
-  await page.screenshot({ path: `/downloads/pinkas-accuracy-${info.project.name}.png`, fullPage: true })
-  await chart.screenshot({ path: `/downloads/pinkas-accuracy-chart-${info.project.name}.png` })
+  await info.attach('bank-reconciliation-overview', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
+  await info.attach('bank-reconciliation-chart', { body: await chart.screenshot(), contentType: 'image/png' })
 })
