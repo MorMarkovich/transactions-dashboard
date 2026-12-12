@@ -28,10 +28,12 @@ export function useModalFocus(open: boolean, onClose?: () => void) {
       if (event.key !== 'Tab') return
       if (!isTopOverlay(overlayId)) return
       const items = focusable()
-      const first = items[0], last = items[items.length - 1]
-      if (!first) { event.preventDefault(); drawer.focus(); return }
-      if (event.shiftKey && (document.activeElement === first || !drawer.contains(document.activeElement))) { event.preventDefault(); last.focus() }
-      else if (!event.shiftKey && (document.activeElement === last || !drawer.contains(document.activeElement))) { event.preventDefault(); first.focus() }
+      event.preventDefault()
+      if (!items.length) { drawer.focus(); return }
+      const active = items.indexOf(document.activeElement as HTMLElement)
+      const next = active < 0 ? (event.shiftKey ? items.length - 1 : 0)
+        : (active + (event.shiftKey ? -1 : 1) + items.length) % items.length
+      items[next].focus()
     }
     document.addEventListener('keydown', trap)
     return () => {
