@@ -24,8 +24,8 @@ describe('calendar comparisons', () => {
 describe('MonthlyPulse', () => {
   it('shows three exact amounts and a negative net', () => {
     const {container}=render(<MonthlyPulse {...props} overview={{...current,total_expenses:39184.66,total_income:32071.59,transaction_count:143}}/>);
-    expect(container.querySelector('.finance-kpis')?.children).toHaveLength(3);
-    expect(container.querySelector('.finance-spending')?.textContent).toContain('39,184.66');
+    expect(container.querySelector('.finance-balance-hero .finance-spending')?.textContent).toContain('39,184.66');
+    expect(container.querySelectorAll('.finance-kpis .finance-kpi')).toHaveLength(2);
     expect(container.querySelector('.finance-income')?.textContent).toContain('32,071.59');
     expect(container.querySelector('.finance-net')?.textContent).toContain('-₪7,113.07');
     expect(container.querySelector('.finance-net .amount-negative')).toBeInTheDocument();
