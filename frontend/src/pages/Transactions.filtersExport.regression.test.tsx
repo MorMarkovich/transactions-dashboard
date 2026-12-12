@@ -187,3 +187,30 @@ it('uses separate saved paging and search for each owner in a monthly drilldown'
   fireEvent.click(screen.getByRole('button', { name: 'Switch owner' }))
   await waitFor(() => expect(lastCallFilters()).toMatchObject({ page: 1, search: undefined, month: '05/2026', date_type: 'billing' }))
 })
+
+it('keeps a date chip selected when leaving a dashboard month for a custom range', async () => {
+  render(
+    <MemoryRouter initialEntries={['/transactions?session_id=s1&month=05%2F2026&date_type=billing']}>
+      <FilterProvider><Transactions /></FilterProvider>
+    </MemoryRouter>,
+  )
+  await waitFor(() => expect(lastCallFilters().month).toBe('05/2026'))
+  fireEvent.click(screen.getByRole('button', {name: 'היום'}))
+  await waitFor(() => expect(lastCallFilters().month).toBeUndefined())
+  expect(lastCallFilters().start_date).toBeTruthy()
+  expect(lastCallFilters().start_date).toEqual(lastCallFilters().end_date)
+})
+
+it('sorts all pages and exports the same ordering', async () => {
+  renderPage()
+  const button = await screen.findByRole('columnheader', {name: /סכום/})
+  fireEvent.click(button.querySelector('button')!)
+  await waitFor(() => expect(lastCallFilters()).toMatchObject({sort_by: 'סכום', sort_order: 'asc', page: 1}))
+  const download = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  const exportButton = screen.getByRole('button', { name: 'ייצוא לאקסל' })
+  await waitFor(() => expect(exportButton).toBeEnabled())
+  fireEvent.click(exportButton)
+  await waitFor(() => expect(api.exportTransactions).toHaveBeenCalled())
+  expect(api.exportTransactions.mock.calls[0][1]).toMatchObject({sort_by: 'סכום', sort_order: 'asc'})
+  download.mockRestore()
+})

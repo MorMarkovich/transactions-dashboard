@@ -10,6 +10,7 @@ import {
   BarChart3,
 } from 'lucide-react'
 import PageHeader from '../components/common/PageHeader'
+import OwnerSwitch from '../components/common/OwnerSwitch'
 import EmptyState from '../components/common/EmptyState'
 import Card from '../components/ui/Card'
 import Skeleton from '../components/ui/Skeleton'
@@ -57,7 +58,7 @@ export default function MonthlyBreakdown() {
   const [searchParams] = useSearchParams()
   const categoryColor = useCategoryColor()
   const sessionId = searchParams.get('session_id')
-  const { category, subcategories, setCategory, setSubcategories, clearFilters, owner: selectedOwner, setOwner: setSelectedOwner } = useDashboardFilters()
+  const { category, subcategories, setCategory, setSubcategories, clearFilters, owner: selectedOwner } = useDashboardFilters()
 
   // ── Data state ────────────────────────────────────────────────────
   const [comparison, setComparison] = useState<CategoryMonthlyComparisonData | null>(null)
@@ -131,10 +132,11 @@ export default function MonthlyBreakdown() {
         if (signal.aborted) return
         setHasBillingDate(metrics.has_billing_date ?? false)
         setComparison(comparisonData)
-        if (industryData) setIndustryMonthly(industryData)
+        setIndustryMonthly(industryData)
       } catch (err: unknown) {
         if ((err instanceof DOMException && err.name === 'AbortError') || (err as { name?: string })?.name === 'CanceledError') return
         if (typeof err === 'object' && err !== null && 'name' in err && (err as { name: string }).name === 'CanceledError') return
+        if (signal.aborted) return
         setError(err instanceof Error ? err.message : 'שגיאה בטעינת הנתונים')
       } finally {
         if (!signal.aborted) setLoading(false)
@@ -157,7 +159,7 @@ export default function MonthlyBreakdown() {
     let stale = false
     const fetchSubcategories = async () => {
       try {
-        const sid = await transactionsApi.scopeSession(sessionId, selectedOwner, controller.signal)
+        const sid = await transactionsApi.scopeSession(sessionId, selectedOwner, controller.signal, category, subcategories)
         const data = await transactionsApi.getSubcategoryMonthly(sid, selectedCategory, dateType, controller.signal)
         if (!stale) setSubcategoryMonthly(data)
       } catch {
@@ -166,7 +168,7 @@ export default function MonthlyBreakdown() {
     }
     fetchSubcategories()
     return () => { stale = true; controller.abort() }
-  }, [sessionId, selectedCategory, dateType, selectedOwner])
+  }, [sessionId, selectedCategory, dateType, selectedOwner, category, subcategories])
 
   // Sync month/category defaults when comparison data (re)loads
   useEffect(() => {
@@ -300,21 +302,17 @@ export default function MonthlyBreakdown() {
     )
   }
 
-  // ── Error ─────────────────────────────────────────────────────────
-  if (error) {
-    return (
-      <EmptyState icon="⚠️" title="שגיאה בטעינת הנתונים" text={error} />
-    )
-  }
-
   const partialMonths = comparison?.partial_months ?? []
-  if (!comparison || (!partialMonths.length && (!comparison.months.length || !comparison.categories.length))) {
+  const ownerSwitch = <OwnerSwitch owners={owners} />
+  if (error || !comparison || (!partialMonths.length && (!comparison.months.length || !comparison.categories.length))) {
     return (
-      <EmptyState
-        icon="📅"
-        title="אין הוצאות לפילוח"
-        text="ברגע שייטענו עסקאות עם הוצאות, הפילוח החודשי יופיע כאן."
-      />
+      <div className="monthly-report" dir="rtl">
+        <PageHeader title="השוואת חודשים" icon={CalendarRange} actions={ownerSwitch} />
+        {(category || subcategories.length > 0) &&
+          <button type="button" className="filter-clear-button" onClick={clearFilters}>ניקוי סינון קטגוריות</button>}
+        <EmptyState icon={error ? '⚠️' : '📅'} title={error ? 'שגיאה בטעינת הנתונים' : 'אין הוצאות לפילוח'}
+          text={error || 'אין הוצאות בסינון הנוכחי. אפשר לבחור בעלים אחרים או לנקות את הסינון.'} />
+      </div>
     )
   }
 
@@ -347,7 +345,14 @@ export default function MonthlyBreakdown() {
         title="השוואת חודשים"
         subtitle="השוואת הרכב ההוצאות בין חודשים שונים, לפי קטגוריה ותת-קטגוריה"
         icon={CalendarRange}
+        actions={ownerSwitch}
       />
+      {partialMonths.length > 0 && (
+        <section className="finance-panel" role="status">
+          <h2>{comparison.months.length ? 'חודשים עם פערים הוצאו מההשוואה' : 'השוואת ההוצאות אינה זמינה'}</h2>
+          <p>סיכום ההוצאות חלקי בחודשים {partialMonths.join(', ')}. חיובי אשראי בבנק טרם הותאמו לפירוט.</p>
+        </section>
+      )}
 
       <MonthDifference key={JSON.stringify([selectedOwner,category,subcategories,dateType])} data={comparison} basis={dateType}/>
       <section className="dashboard-filter-bar sector-filter-bar" aria-label="בחירת ענפים להשוואה">
@@ -395,34 +400,6 @@ export default function MonthlyBreakdown() {
         </motion.div>
       )}
 
-      {/* ── Per-person filter ──────────────────────────────────────── */}
-      {owners.filter((o) => o !== 'משותף').length > 1 && (
-        <div className="filter-chips" style={{ marginBottom: 'var(--space-md)', alignItems: 'center' }}>
-          <span style={{ fontSize: 'var(--text-sm)', color: 'var(--text-muted)', marginInlineEnd: '4px' }}>תצוגה לפי:</span>
-          <span
-            className={`filter-chip ${!selectedOwner ? 'active' : ''}`}
-            onClick={() => setSelectedOwner(null)}
-            role="button"
-            tabIndex={0}
-            onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') setSelectedOwner(null) }}
-          >
-            הכל
-          </span>
-          {owners.filter((o) => o !== 'משותף').map((o) => (
-            <span
-              key={o}
-              className={`filter-chip ${selectedOwner === o ? 'active' : ''}`}
-              onClick={() => setSelectedOwner(o)}
-              role="button"
-              tabIndex={0}
-              onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') setSelectedOwner(o) }}
-            >
-              {o === 'joint' ? 'משותף' : o}
-            </span>
-          ))}
-        </div>
-      )}
-
       {/* ── Date type toggle (billing / transaction) ───────────────── */}
       {hasBillingDate && (
         <div style={{ marginBottom: 'var(--space-md)', display: 'flex', alignItems: 'center', gap: 'var(--space-sm)' }}>
@@ -452,12 +429,7 @@ export default function MonthlyBreakdown() {
         </div>
       )}
 
-      {partialMonths.length ? (
-        <section className="finance-panel" role="status">
-          <h2>השוואת ההוצאות אינה זמינה</h2>
-          <p>סיכום ההוצאות חלקי בחודשים {partialMonths.join(', ')}. חיובי אשראי בבנק טרם הותאמו לפירוט.</p>
-        </section>
-      ) : <>
+      {comparison.months.length > 0 && <>
       {/* ── Pie: category breakdown for a chosen month ─────────────── */}
       <motion.div
         initial={{ opacity: 0, y: 12 }}

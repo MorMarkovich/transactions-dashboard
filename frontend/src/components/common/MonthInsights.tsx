@@ -12,7 +12,7 @@ const change = (value: number) => <bdi dir="ltr" className={value > 0 ? 'higher-
 export function MonthDifference({ data, basis }: { data: CategoryMonthlyComparisonData; basis: string }) {
   const [pair, setPair] = useState<string[]>([])
   const closed = data.months.filter(month => !isOpenMonth(month))
-  if (closed.length < 2 || data.partial_months?.length) return null
+  if (closed.length < 2 || data.partial_months?.some(m => data.months.includes(m))) return null
   const a = closed.includes(pair[0]) ? pair[0] : closed[closed.length - 2]
   const b = closed.includes(pair[1]) && pair[1] !== a ? pair[1] : closed.filter(m => m !== a).at(-1)!
   const delta = cents(data.month_totals[b]) - cents(data.month_totals[a])

@@ -70,7 +70,10 @@ async function openOverview(page: Page, withPace = false, withBankOutflow = fals
           categories: !selected ? [] : month === '10/2025' ? expenses : [{ name: 'אוכל', expenses: selected.amount, income: 0 }],
           ...(withBankOutflow && month === '10/2025' ? { imported_bank_outflow: {
             currency: 'ILS', posted_debits_cents: 1565001, issuer_debits_cents: 1200000, other_debits_cents: 365001,
-          }, settlements: { currency: 'ILS', matched_import_cents: 0, unresolved_cents: 15050, bank_only_cents: 0 } } : {}),
+          }, settlement_comparisons: [{
+            issuer: 'MAX', detail_owner: 'דוגמה', day: '2025-10-21', bank_cents: 15050,
+            detail_cents: 15431, included_cents: 14900,
+          }], settlements: { currency: 'ILS', matched_import_cents: 0, unresolved_cents: 15050, bank_only_cents: 0 } } : {}),
           ...(withPace ? { cumulative_expenses: cumulative } : {}),
         } })
       }
@@ -291,6 +294,11 @@ test('bank-posted outflow stays separate from spending and shows its breakdown',
   const overview = page.getByRole('region', { name: 'תמונת מצב חודשית' })
   await expect(overview.locator('.finance-main-amount')).toContainText('13,725.00')
   await expect(overview.getByRole('status')).toContainText('150.50')
+  await expect(overview.getByRole('status')).toContainText('3.81')
+  await overview.getByText('פירוט לפי מועד חיוב').click()
+  await expect(overview.getByText('21.10.2025')).toBeVisible()
+  await expect(overview.locator('.settlement-note li')).toContainText('149.00')
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await expect(overview.getByText('לא זמין: סיכום הוצאות חלקי')).toBeVisible()
   await expect(overview.getByText('הוצאות ביחס להכנסות')).toHaveCount(0)
   await expect(overview.getByText(/ההשוואה לא מוצגת/)).toBeVisible()

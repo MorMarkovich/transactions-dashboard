@@ -31,6 +31,11 @@ def _cents(value):
     return None
 
 
+def _issuer_code(value):
+    code = _text(value).lower()
+    return 'cal' if code == 'visacal' else code
+
+
 def _issuer_of_debit(description):
     value = _text(description)
     for issuer, name in _ISSUERS.items():
@@ -62,7 +67,7 @@ def classify_settlements(df):
         booked = _day(row['תאריך'])
         marker = row.get('_is_bank_row')
         is_bank = (billed is None) if pd.isna(marker) else bool(marker)
-        provider = _text(row.get('_provider')).lower()
+        provider = _issuer_code(row.get('_provider'))
         owner = _text(row.get('_owner'))
         source = _text(row.get('_source_file'))
         card_suffix = _text(row.get('ארבע ספרות אחרונות'))

@@ -39,6 +39,7 @@ export interface TransactionResponse {
   expense_count?: number;
   income_count?: number;
   total_expenses?: number;
+  settlements?: { matched_import_cents: number; unresolved_cents: number; bank_only_cents: number };
   spending_partial?: boolean;
   total_income?: number;
   median_transaction?: number;
@@ -127,7 +128,7 @@ export interface DonutChartData {
 
 export interface TransactionFilters {
   hide_salary?: boolean;
-  ledger_kind?: 'all' | 'spending' | 'refunds' | 'settlements';
+  ledger_kind?: 'all' | 'spending' | 'refunds' | 'settlements' | 'activity';
   month?: string;
   date_type?: 'transaction' | 'billing';
   start_date?: string;
@@ -347,7 +348,17 @@ export interface CardStatements {
   cycles: CardCycle[]
 }
 
+export interface SettlementComparison {
+  issuer: string
+  day: string
+  detail_owner: string
+  bank_cents: number
+  detail_cents: number
+  included_cents: number
+}
+
 export interface MonthOverviewData {
+  settlement_comparisons?: SettlementComparison[]
   breakdown?: { debits_cents: number; refunds_cents: number; possible_salary_repeats: number; possible_debit_repeats: number } | null
   month: string
   spending_partial?: boolean

@@ -88,3 +88,75 @@ def test_ledger_views_filter_before_pagination_and_match_export(monkeypatch):
             pd.testing.assert_frame_equal(original, sessions[sid])
         finally:
             _remove_session(sid)
+
+
+def test_ledger_filters_totals_and_sorting_are_global_and_match_the_workbook():
+    from io import BytesIO
+    from openpyxl import load_workbook
+    rows = [row(-n, f'Shop {n}') for n in range(1, 64)]
+    rows += [row(4.91, 'Return', תאריך='2026-06-02'),
+             row(-600, 'ישראכרט חיוב', _is_bank_row=True, _provider='discount', תאריך='2026-07-03'),
+             row(-50.23, 'כאל חיוב', _is_bank_row=True, _provider='discount', תאריך='2026-07-03')]
+    with TestClient(app) as client:
+        sid = client.post('/api/restore-session', json={'transactions': rows}).json()['session_id']
+        try:
+            params = dict(sessionId=sid, month='07/2026', date_type='billing')
+            def read(kind, **options):
+                query = dict(params, ledger_kind=kind, page_size=1, **options)
+                return client.get('/api/transactions', params=query).json()
+            assert read('refunds')['transactions'][0]['סכום'] == 4.91
+            assert read('activity')['total'] == 64
+            assert read('activity')['transactions'][0]['תיאור'] == 'Shop 1'
+            debit = read('settlements')
+            assert debit['total'] == 2 and debit['total_expenses'] == 50.23
+            assert debit['settlements']['bank_only_cents'] == 5023
+            assert debit['settlements']['unresolved_cents'] == 60000
+            sort = dict(sort_by='סכום', sort_order='asc')
+            assert read('spending', **sort)['transactions'][0]['סכום'] == -63
+            assert read('spending', page=51, **sort)['transactions'][0]['סכום'] == -14
+            export = client.get('/api/export', params=dict(params, ledger_kind='spending', **sort))
+            workbook = load_workbook(BytesIO(export.content))
+            amounts = [r[-1] for r in list(workbook['עסקאות'].values)[1:]]
+            assert amounts == sorted([-n for n in range(1, 64)] + [-50.23, 4.91])
+            for path in ['/api/transactions', '/api/export']:
+                assert client.get(path, params=dict(params, sort_by='invalid')).status_code == 422
+        finally:
+            _remove_session(sid)
+
+
+def test_shifted_salary_with_missing_billing_date_keeps_both_month_views_in_agreement():
+    rows = [row(2100.05, 'העברת שכר', _is_bank_row=True, _provider='discount', _income_shifted=True,
+                תאריך='2026-12-31', תאריך_חיוב=None, חודש='01/2027'),
+            row(-42, 'Rent', _is_bank_row=True, _provider='discount', תאריך='2026-12-31', תאריך_חיוב=None)]
+    with TestClient(app) as client:
+        sid = client.post('/api/restore-session', json={'transactions': rows}).json()['session_id']
+        try:
+            params = dict(sessionId=sid, month='01/2027')
+            income = client.get('/api/income-analysis', params=params).json()
+            assert income['total'] == 2100.05 and income['transactions'][0]['date'].startswith('2026-12-31')
+            for basis in ['billing', 'transaction']:
+                p = dict(params, date_type=basis)
+                assert client.get('/api/charts/v2/month-overview', params=p).json()['total_income'] == 2100.05
+                assert client.get('/api/transactions', params=p).json()['total_income'] == 2100.05
+                dec = client.get('/api/charts/v2/month-overview', params=dict(p, month='12/2026')).json()
+                assert dec['total_income'] == 0 and dec['imported_bank_outflow']['posted_debits_cents'] == 4200
+        finally:
+            _remove_session(sid)
+
+
+def test_one_partial_cycle_does_not_erase_unaffected_periods_or_bridge_the_gap():
+    rows = [row(-n, f'Shop {n}', תאריך_חיוב=f'2026-0{n}-03') for n in (6, 7, 8)]
+    rows += [row(-8, 'ישראכרט חיוב', _is_bank_row=True, _provider='discount', תאריך='2026-07-03')]
+    with TestClient(app) as client:
+        sid = client.post('/api/restore-session', json={'transactions': rows}).json()['session_id']
+        try:
+            params = dict(sessionId=sid, date_type='billing')
+            result = client.get('/api/charts/v2/category-monthly-comparison', params=params).json()
+            assert result['partial_months'] == ['07/2026']
+            assert result['month_totals'] == {'06/2026': 6, '08/2026': 8}
+            assert result['grand_total'] == 14
+            assert result['categories'][0]['months']['08/2026']['delta_abs'] == 0
+            series = client.get('/api/charts/v2/industry-monthly', params=params).json()
+            assert series['months'] == ['06/2026', '08/2026']
+        finally:
+            _remove_session(sid)

@@ -65,7 +65,11 @@ def _write_category_summary(workbook, df, header_format, amount_format, spending
         headings[2] = 'הוצאות (סיכום חלקי)'
         sheet.write_string(len(summary) + 2, 0, 'חיובי אשראי בבנק טרם הותאמו ואינם כלולים בסיכום ההוצאות.')
         if rec and rec['unresolved_cents']:
-            sheet.write_number(len(summary) + 2, 2, rec['unresolved_cents'] / 100, amount_format)
+            # Keep a full-column SUM of expenses equal to the dashboard.
+            # Unmatched bank debits are context only, never another expense.
+            headings.append('חיובי בנק מחוץ לסיכום')
+            sheet.set_column(4, 4, 27, amount_format)
+            sheet.write_number(len(summary) + 2, 4, rec['unresolved_cents'] / 100, amount_format)
     sheet.write_row(0, 0, headings, header_format)
     sheet.set_column(0, 0, 28)
     sheet.set_column(1, 1, 12)

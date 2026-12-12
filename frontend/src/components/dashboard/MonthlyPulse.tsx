@@ -1,4 +1,5 @@
 import MonthlyActivity from './MonthlyActivity'
+import SettlementNotice from './SettlementNotice'
 import HistoryPlot from './HistoryPlot'
 import Wallet from './Wallet'
 import { useEffect, useState, type FormEvent } from 'react'
@@ -213,11 +214,6 @@ export default function MonthlyPulse(props: Props) {
                 מתוכן <bdi dir="ltr">{formatCurrency(futureExpenses)}</bdi> שתאריכן בהמשך
               </span>}
               {repeatedDebits && <span className="finance-spending-future">נמצאו חיובים דומים בבנק עם ובלי תאריך חיוב. ייתכן שיש כפילות.</span>}
-              {(current?.spending_partial || Boolean(current?.settlements?.unresolved_cents)) && <span className="finance-spending-future" role="status">
-                {current?.settlements?.unresolved_cents ? <>
-                  הסיכום חלקי: <bdi dir="ltr">{formatCurrency(current.settlements.unresolved_cents / 100)}</bdi> בחיובי אשראי בבנק טרם הותאמו לפירוט ואינם כלולים בסך ההוצאות.
-                </> : 'הסיכום חלקי: יש חיובי אשראי בבנק שטרם הותאמו לפירוט בחודש הזה.'}
-              </span>}
             </div>
           </div>
           <div className="finance-kpis">
@@ -232,6 +228,13 @@ export default function MonthlyPulse(props: Props) {
           </div>
           {repeatedPay && <p className="pay-warning">נמצאו שורות שכר זהות בתאריך ובסכום. ייתכן שההכנסה נספרה פעמיים.</p>}
           </div>
+          {(current?.spending_partial || Boolean(current?.settlements?.unresolved_cents)) && <SettlementNotice
+            key={comparisonKey}
+            rows={current?.settlement_comparisons}
+            unresolved={current?.settlements?.unresolved_cents ?? 0}
+            filtered={Boolean(owner || category || subcategories.length)}
+            billing={dateType === 'billing'}
+          />}
           {props.months && props.onSelect && !currentPartial && <HistoryPlot months={props.months} selected={month} onSelect={props.onSelect}/>}
           <details className="audit-details" open={currentPartial || undefined}>
             <summary><Landmark size={19}/><span>חיובים בעו״ש</span>
