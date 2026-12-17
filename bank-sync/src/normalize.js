@@ -131,6 +131,21 @@ function sameSource(a, b) {
   return SOURCE_FIELDS.every((f) => !a[f] || !b[f] || a[f] === b[f])
 }
 
+// "ישראכרט (joint)" is a legacy label: the configured accounts are the two
+// personal Isracard cards, and current setup never produces this label (a
+// joint account is labelled with the bare provider name). A stored joint row
+// whose exact txnKey also exists on a personal Isracard card is therefore a
+// second copy of that card's transaction, not a distinct purchase. Joint rows
+// with no personal counterpart are kept — they may be the only copy.
+const LEGACY_JOINT_ISRACARD = 'ישראכרט (joint)'
+function isLegacyJointIsracard(t) {
+  return t['_source_file'] === LEGACY_JOINT_ISRACARD
+}
+function isPersonalIsracard(t) {
+  return !isLegacyJointIsracard(t)
+    && (t['_provider'] === 'isracard' || String(t['_source_file'] || '').startsWith('ישראכרט'))
+}
+
 function backfillMissing(target, source) {
   let changed = false
   for (const [field, val] of Object.entries(source)) {
@@ -163,7 +178,20 @@ export function mergeSnapshots(existing, fresh) {
     if (!byKey.has(k)) byKey.set(k, [])
     byKey.get(k).push(t)
   }
+  // Personal Isracard rows by key, so legacy joint copies can be dropped
+  // whichever order the snapshot stores them in.
+  const personalByKey = new Map()
+  for (const t of [...(existing || []), ...fresh]) {
+    if (isPersonalIsracard(t) && !personalByKey.has(txnKey(t))) {
+      personalByKey.set(txnKey(t), t)
+    }
+  }
   for (const t of existing || []) {
+    if (isLegacyJointIsracard(t) && personalByKey.has(txnKey(t))) {
+      backfillMissing(personalByKey.get(txnKey(t)), t)
+      removed++
+      continue
+    }
     const kept = findMatch(t)
     if (kept) {
       backfillMissing(kept, t)
