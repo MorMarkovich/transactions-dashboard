@@ -44,11 +44,101 @@ def _issuer_of_debit(description):
     return None
 
 
+# Card-side cash advances carry the settled category 'משיכת מזומן' (the
+# constants keyword list) or the issuer's own withdrawal wording.
+_CASH_WITHDRAWAL_CATEGORY = 'משיכת מזומן'
+_CASH_WITHDRAWAL_TEXT = re.compile(
+    r'משיכת מזומנ|כספומט|בנקומט|cash\s+withdrawal|\batm\b', re.I)
+# A separately-billed advance posts within days of the withdrawal; the
+# monthly debit posts on (or just after) the cycle's billing date.
+_ADVANCE_WINDOW_DAYS = 7
+_REMAINDER_WINDOW_DAYS = (-3, 7)
+
+
+def _is_cash_withdrawal(row):
+    if _text(row.get('קטגוריה')) == _CASH_WITHDRAWAL_CATEGORY:
+        return True
+    return bool(_CASH_WITHDRAWAL_TEXT.search(_text(row.get('תיאור'))))
+
+
+def _pair_advances(advances, pool):
+    """Pair each advance with a distinct, equal bank debit posted after it.
+
+    advances: [(amount_cents, booked_day)]; pool: bank tuples. Returns the
+    chosen bank-row indices, or None unless the pairing is exact: for every
+    distinct amount, the debits landing in the advances' windows must number
+    exactly as many as the advances themselves, so nothing is guessed.
+    """
+    chosen = []
+    for amount in sorted({amount for amount, _ in advances}):
+        days = sorted(day for value, day in advances if value == amount)
+        in_window = [entry for entry in pool if entry[6] == amount and entry[5] is not None
+                     and any(0 <= (entry[5] - day).days <= _ADVANCE_WINDOW_DAYS for day in days)]
+        if len(in_window) != len(days):
+            return None
+        available = sorted(in_window, key=lambda entry: entry[5])
+        for day in days:
+            pick = next((entry for entry in available
+                         if 0 <= (entry[5] - day).days <= _ADVANCE_WINDOW_DAYS), None)
+            if pick is None:
+                return None
+            available.remove(pick)
+            chosen.append(pick[0])
+    return chosen
+
+
+def _match_cash_advance_cycles(statuses, bank, groups, advances_by_group, settled_groups):
+    """Settle cycles whose cash advances the bank debited separately.
+
+    Issuers bill a cash advance on its own bank debit, outside the cycle's
+    monthly debit, so the monthly debit alone never covers the cycle total.
+    A cycle settles here only when every advance in it pairs with a distinct
+    equal debit and exactly one further debit covers the exact remainder
+    near the billing date. Any ambiguity — a missing debit, a competing
+    cycle claiming the same debit — leaves every row as it was.
+    """
+    pool_by_issuer = defaultdict(list)
+    for entry in bank:
+        if statuses.get(entry[0]) != 'matched_import':
+            pool_by_issuer[entry[1]].append(entry)
+    claims = defaultdict(set)
+    plans = {}
+    for group, advances in advances_by_group.items():
+        if group in settled_groups or group[-1] != 'ILS':
+            continue
+        if any(day is None for _, day in advances):
+            continue
+        billed = group[1]
+        remainder = -sum(groups[group]) - sum(amount for amount, _ in advances)
+        if remainder <= 0:
+            continue
+        pool = pool_by_issuer.get(group[0], [])
+        chosen = _pair_advances(advances, pool)
+        if chosen is None:
+            continue
+        rest = [entry for entry in pool if entry[6] == remainder and entry[0] not in chosen
+                and entry[5] is not None
+                and _REMAINDER_WINDOW_DAYS[0] <= (entry[5] - billed).days <= _REMAINDER_WINDOW_DAYS[1]]
+        if len(rest) != 1:
+            continue
+        plans[group] = [*chosen, rest[0][0]]
+        for idx in plans[group]:
+            claims[idx].add(group)
+    for plan in plans.values():
+        if all(len(claims[idx]) == 1 for idx in plan):
+            for idx in plan:
+                statuses[idx] = 'matched_import'
+
+
 def classify_settlements(df):
     """Classify source debit rows without dropping them.
 
-    Only a preserved, shared statement-link reference can establish an exact
-    import-side match. Coincidental equal amounts remain unresolved.
+    A preserved, shared statement-link reference can establish an exact
+    import-side match. One guarded exception: a cycle whose cash advances
+    were debited separately by the bank also settles, when every advance
+    pairs with a distinct equal debit and one further debit covers the
+    exact remainder (see _match_cash_advance_cycles). Coincidental equal
+    amounts otherwise remain unresolved.
     """
     df['_settlement_status'] = ''
     df['_reconciliation_bank_source'] = False
@@ -57,6 +147,7 @@ def classify_settlements(df):
         return
     groups = defaultdict(list)
     group_rows = defaultdict(list)
+    advances = defaultdict(list)
     untagged_card_dates = defaultdict(list)
     bank = []
     for i, row in df.iterrows():
@@ -87,6 +178,8 @@ def classify_settlements(df):
                 group = (provider, billed, owner, source, source_id, card_suffix, cycle_link, currency)
                 groups[group].append(amount)
                 group_rows[group].append(i)
+                if amount < 0 and _is_cash_withdrawal(row):
+                    advances[group].append((-amount, booked))
             elif not provider and billed and currency == 'ILS':
                 untagged_card_dates[billed].append(i)
     candidates = {}
@@ -103,9 +196,15 @@ def classify_settlements(df):
         untagged = [idx for day, indices in untagged_card_dates.items()
                     if any(day.year == d.year and day.month == d.month for d in periods) for idx in indices]
         candidates[i] = (unique, overlap, untagged)
+    statuses = {}
     for i, (key, overlaps, untagged) in candidates.items():
-        status = ('matched_import' if key and use_counts[key] == 1 else
-                  'unresolved' if overlaps or untagged else 'bank_only')
+        statuses[i] = ('matched_import' if key and use_counts[key] == 1 else
+                       'unresolved' if overlaps or untagged else 'bank_only')
+    _match_cash_advance_cycles(
+        statuses, bank, groups, advances,
+        {key for key, _, _ in candidates.values() if key and use_counts[key] == 1})
+    for i, (key, overlaps, untagged) in candidates.items():
+        status = statuses[i]
         df.at[i, '_settlement_status'] = status
         if status == 'unresolved':
             affected = [i, *untagged, *(idx for group in overlaps for idx in group_rows[group])]

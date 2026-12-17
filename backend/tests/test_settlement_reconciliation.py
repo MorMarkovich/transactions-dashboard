@@ -294,6 +294,90 @@ def test_card_issuer_alias_does_not_double_count_a_bank_debit():
             _remove_session(sid)
 
 
+def _cash_advance_rows(advance_debit_2=-307.90):
+    # Mor's December 2026 Isracard cycle: detail net 7,792.21 including two
+    # cash advances the bank debited separately, days after each withdrawal.
+    return [
+        row('2026-11-15', 'Example shop', -7000, bill='2026-12-10', provider='isracard'),
+        row('2026-11-18', 'Example grocery', -284.31, bill='2026-12-10', provider='isracard'),
+        dict(row('2026-11-20', 'משיכת מזומנים', -200, bill='2026-12-10', provider='isracard'),
+             קטגוריה='משיכת מזומן'),
+        dict(row('2026-11-24', 'משיכת מזומנים', -307.90, bill='2026-12-10', provider='isracard'),
+             קטגוריה='משיכת מזומן'),
+        row('2026-12-10', 'ישראכרט חיוב', -7284.31, bank=True, provider='bank', source='Bank A'),
+        row('2026-11-23', 'ישראכרט חיוב', -200, bank=True, provider='bank', source='Bank A'),
+        row('2026-11-25', 'ישראכרט חיוב', advance_debit_2, bank=True, provider='bank', source='Bank A'),
+    ]
+
+
+def test_separately_billed_cash_advances_reconcile_the_cycle():
+    with TestClient(app) as c:
+        sid = c.post('/api/restore-session', json={'transactions': _cash_advance_rows()}).json()['session_id']
+        try:
+            lines = c.get('/api/transactions', params={'sessionId': sid}).json()['transactions']
+            bank_lines = [t for t in lines if t['_is_bank_row']]
+            assert len(bank_lines) == 3
+            assert {t['_settlement_status'] for t in bank_lines} == {'matched_import'}
+            assert not any(t['_spending_partial_source'] for t in lines)
+            p = {'sessionId': sid, 'month': '12/2026', 'date_type': 'billing'}
+            overview = c.get('/api/charts/v2/month-overview', params=p).json()
+            # The bank rows stay out of expenses; the card detail is spent once.
+            assert overview['total_expenses'] == 7792.21
+            assert overview['settlements']['matched_import_cents'] == 728431
+            assert overview['settlements']['unresolved_cents'] == 0
+            # Bank total for the cycle (monthly debit + separate debits) now
+            # equals the detail, so no comparison gap is reported.
+            assert not overview.get('settlement_comparisons')
+            assert not overview.get('spending_partial')
+        finally:
+            _remove_session(sid)
+
+
+def test_advance_debit_off_by_a_cent_leaves_the_cycle_unresolved():
+    rows = _cash_advance_rows(advance_debit_2=-307.91)
+    with TestClient(app) as c:
+        sid = c.post('/api/restore-session', json={'transactions': rows}).json()['session_id']
+        try:
+            lines = c.get('/api/transactions', params={'sessionId': sid}).json()['transactions']
+            bank_lines = [t for t in lines if t['_is_bank_row']]
+            assert not any(t['_settlement_status'] == 'matched_import' for t in bank_lines)
+            monthly = next(t for t in bank_lines if t['סכום'] == -7284.31)
+            assert monthly['_settlement_status'] == 'unresolved'
+            p = {'sessionId': sid, 'month': '12/2026', 'date_type': 'billing'}
+            overview = c.get('/api/charts/v2/month-overview', params=p).json()
+            assert overview['settlements']['matched_import_cents'] == 0
+            assert overview['settlements']['unresolved_cents'] == 728431
+            assert overview['settlement_comparisons'][0]['detail_cents'] == 779221
+            assert overview['settlement_comparisons'][0]['bank_cents'] == 728431
+        finally:
+            _remove_session(sid)
+
+
+def test_one_advance_debit_cannot_close_two_cycles():
+    rows = [
+        row('2026-12-05', 'Example shop', -1000, bill='2026-12-10', provider='isracard', source='Card A'),
+        dict(row('2026-12-08', 'משיכת מזומנים', -200, bill='2026-12-10', provider='isracard', source='Card A'),
+             קטגוריה='משיכת מזומן'),
+        row('2026-12-06', 'Example shop', -500, bill='2027-01-10', provider='isracard', source='Card B'),
+        dict(row('2026-12-09', 'משיכת מזומנים', -200, bill='2027-01-10', provider='isracard', source='Card B'),
+             קטגוריה='משיכת מזומן'),
+        row('2026-12-10', 'ישראכרט חיוב', -1000, bank=True, provider='bank', source='Bank A'),
+        row('2027-01-10', 'ישראכרט חיוב', -500, bank=True, provider='bank', source='Bank A'),
+        row('2026-12-11', 'ישראכרט חיוב', -200, bank=True, provider='bank', source='Bank A'),
+    ]
+    with TestClient(app) as c:
+        sid = c.post('/api/restore-session', json={'transactions': rows}).json()['session_id']
+        try:
+            lines = c.get('/api/transactions', params={'sessionId': sid}).json()['transactions']
+            bank_lines = [t for t in lines if t['_is_bank_row']]
+            assert len(bank_lines) == 3
+            # The single 200 debit sits in both withdrawals' windows; claiming
+            # it for either cycle would be a guess, so neither cycle settles.
+            assert {t['_settlement_status'] for t in bank_lines} == {'unresolved'}
+        finally:
+            _remove_session(sid)
+
+
 def test_empty_or_unrelated_scope_never_reports_another_owners_partial_months():
     rows = [row('2026-04-29', 'Example purchase', -80, bill='2026-05-04', provider='isracard'),
             row('2026-05-04', 'ישראכרט חיוב', -100, bank=True, provider='bank', source='Bank A', owner='joint'),
