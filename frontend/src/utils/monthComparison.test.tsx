@@ -50,11 +50,13 @@ it('labels incomplete spending when bank settlements do not have a reliable matc
 })
 
 
-it('withholds net, ratio, changes and pace when current spending is partial', async () => {
+it('shows the net with a partial caveat but withholds ratio, changes and pace when current spending is partial', async () => {
   const { container } = render(<MonthlyPulse {...props} overview={{...current, cumulative_expenses: [100, 200], settlements: {
     currency: 'ILS', matched_import_cents: 0, unresolved_cents: 22032, bank_only_cents: 0,
   }}} />)
-  expect(screen.getByText('לא זמין: סיכום הוצאות חלקי')).toBeVisible()
+  expect(container.querySelector('.finance-net')?.textContent).toContain('300.00')
+  expect(screen.getByText('סיכום חלקי')).toBeVisible()
+  expect(screen.queryByText(/לא זמין/)).toBeNull()
   expect(screen.queryByText('הוצאות ביחס להכנסות')).not.toBeInTheDocument()
   expect(await screen.findByText(/ההשוואה לא מוצגת/)).toBeVisible()
   expect(container.querySelector('.finance-delta')).toBeNull()
@@ -76,7 +78,8 @@ it('shows a partial scope notice without leaking the excluded owner amount', () 
   }}} />)
   expect(screen.getByRole('status')).toHaveTextContent('יש חיובי אשראי בבנק')
   expect(screen.getByRole('status')).not.toHaveTextContent('₪')
-  expect(screen.getByText('לא זמין: סיכום הוצאות חלקי')).toBeVisible()
+  expect(screen.getByText('סיכום חלקי')).toBeVisible()
+  expect(screen.queryByText(/לא זמין/)).toBeNull()
 })
 
 const bankRows = [
@@ -95,7 +98,8 @@ it('distinguishes bank charges from the gap and from included spending', () => {
   fireEvent.click(screen.getByText('פירוט לפי מועד חיוב'))
   expect(screen.getByText(/^9\.72$/u, {normalizer: s => s.replace(/[^0-9.]/g, '')})).toBeVisible()
   expect(screen.getByText(/5\.75/)).toBeVisible()
-  expect(screen.getByText('לא זמין: סיכום הוצאות חלקי')).toBeVisible()
+  expect(screen.getByText('סיכום חלקי')).toBeVisible()
+  expect(screen.queryByText(/לא זמין/)).toBeNull()
 })
 
 it('does not turn offsetting gaps into a verified match', () => {
@@ -161,7 +165,8 @@ describe('paired monthly chart', () => {
 
   it('does not turn flagged months into complete months when detail and series disagree', () => {
     const { rerender } = render(<MonthlyPulse {...chartProps} />)
-    expect(screen.getByText('לא זמין: סיכום הוצאות חלקי')).toBeVisible()
+    expect(screen.getByText('סיכום חלקי')).toBeVisible()
+    expect(screen.queryByText(/לא זמין/)).toBeNull()
     expect(screen.queryByLabelText('הוצאות ביחס להכנסות')).toBeNull()
     rerender(<MonthlyPulse {...chartProps} months={[{ ...data[1], spending_partial: false }]} overview={unlinked}/>)
     expect(screen.getByRole('button', { name: /הוצאות חלקיות.*₪200.00/ })).toBeVisible()
@@ -201,12 +206,16 @@ describe('paired monthly chart', () => {
     expect(missing).not.toBeInTheDocument()
   })
 
-  it('retains the ability to change month and return to bars if a trend has no verified points', () => {
+  it('plots a partial month\'s recorded expenses but withholds a repeat-flagged income series', () => {
     const months = [{ ...data[1], possible_salary_repeats: 1 }]
     render(<MonthlyPulse {...chartProps} months={months}/>)
     fireEvent.click(screen.getByRole('button', { name: 'מגמה' }))
-    expect(screen.getByText(/אין מספיק נתונים להצגת המגמה/)).toBeVisible()
+    // Expenses: the partial month is plotted (flagged), so no empty message.
+    expect(screen.queryByText(/אין מספיק נתונים להצגת המגמה/)).toBeNull()
+    expect(screen.getByText(/חודשים עם סיכום חלקי מוצגים לפי ההוצאות שנקלטו/)).toBeVisible()
+    // Income: suspected duplicate salaries keep the series withheld.
     fireEvent.click(screen.getByRole('button', { name: 'הכנסות' }))
+    expect(screen.getByText(/אין מספיק נתונים להצגת המגמה/)).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: /אוקטובר.*חשש לכפל משכורות/ }))
     expect(chartProps.onSelect).toHaveBeenCalledWith(current.month)
     fireEvent.click(screen.getByRole('button', { name: 'עמודות' }))

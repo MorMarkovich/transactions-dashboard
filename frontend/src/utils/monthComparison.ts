@@ -34,6 +34,15 @@ export function isOpenMonth(month: string, now = new Date()): boolean {
   return Number(yyyy) * 12 + Number(mm) >= Number(currentYear) * 12 + Number(currentMonth)
 }
 
+/** A month entirely after the current calendar month (e.g. a billing cycle
+ *  dated next month). The current month itself is open, not future. */
+export function isFutureMonth(month: string, now = new Date()): boolean {
+  const calendarMonth = israelMonthFormat.format(now)
+  const [mm, yyyy] = month.split('/')
+  const [currentMonth, currentYear] = calendarMonth.split('/')
+  return Number(yyyy) * 12 + Number(mm) > Number(currentYear) * 12 + Number(currentMonth)
+}
+
 /** Calendar predecessor, never the previous populated month. */
 export function previousMonth(month: string): string | null {
   const match = /^(0[1-9]|1[0-2])\/(\d{4})$/.exec(month)

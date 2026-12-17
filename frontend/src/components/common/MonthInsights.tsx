@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { ArrowLeftRight, ChartColumn } from 'lucide-react'
 import type { CategoryMonthlyComparisonData, RawMonthlyData } from '../../services/types'
 import { formatCurrency } from '../../utils/formatting'
-import { formatMonthLabel, isOpenMonth, previousMonth } from '../../utils/monthComparison'
+import { formatMonthLabel, isFutureMonth, isOpenMonth, previousMonth } from '../../utils/monthComparison'
 import HistoryPlot from '../dashboard/HistoryPlot'
 
 const cents = (amount: number) => Math.round(amount * 100)
@@ -11,11 +11,20 @@ const change = (value: number) => <bdi dir="ltr" className={value > 0 ? 'higher-
 
 export function MonthDifference({ data, basis }: { data: CategoryMonthlyComparisonData; basis: string }) {
   const [pair, setPair] = useState<string[]>([])
-  const closed = data.months.filter(month =>
-    !isOpenMonth(month) && !data.partial_months?.includes(month) && Number.isFinite(data.month_totals[month]))
-  if (closed.length < 2) return null
-  const a = closed.includes(pair[0]) ? pair[0] : closed[closed.length - 2]
-  const b = closed.includes(pair[1]) && pair[1] !== a ? pair[1] : closed.filter(m => m !== a).at(-1)!
+  // Same month list the rest of the comparison page offers: every month with
+  // a recorded total, up to and including the current month. Partial months
+  // stay out (their totals are incomplete) and future months (e.g. a billing
+  // cycle dated next month) are not selectable at all.
+  const selectable = data.months.filter(month =>
+    !isFutureMonth(month) && !data.partial_months?.includes(month) && Number.isFinite(data.month_totals[month]))
+  if (selectable.length < 2) return null
+  // Defaults prefer the last two finished months; the current (open) month is
+  // selectable but never the silent default.
+  const complete = selectable.filter(month => !isOpenMonth(month))
+  const defaults = complete.length >= 2 ? complete : selectable
+  const a = selectable.includes(pair[0]) ? pair[0] : defaults[defaults.length - 2]
+  const b = selectable.includes(pair[1]) && pair[1] !== a ? pair[1]
+    : (defaults.filter(m => m !== a).at(-1) ?? selectable.filter(m => m !== a).at(-1)!)
   const delta = cents(data.month_totals[b]) - cents(data.month_totals[a])
   const differences = data.categories.map(row => ({
     name: row.name,
@@ -26,7 +35,7 @@ export function MonthDifference({ data, basis }: { data: CategoryMonthlyComparis
   function picker(month: string, other: string, first: boolean) {
     return <label>{first ? 'חודש בסיס' : 'חודש להשוואה'}
       <select value={month} onChange={e => setPair(first ? [e.target.value, b] : [a, e.target.value])}>
-        {closed.map(m => <option key={m} disabled={m === other} value={m}>{formatMonthLabel(m)}</option>)}
+        {selectable.map(m => <option key={m} disabled={m === other} value={m}>{formatMonthLabel(m)}</option>)}
       </select>
       {money(cents(data.month_totals[month]))}
     </label>
@@ -39,7 +48,8 @@ export function MonthDifference({ data, basis }: { data: CategoryMonthlyComparis
         <button aria-label="החלפת חודשים" onClick={() => setPair([b, a])}><ArrowLeftRight size={17}/></button>
         {picker(b, a, false)}
       </div>
-      <small>לפי תאריך {basis === 'billing' ? 'חיוב' : 'עסקה'} · רק חודשים שהסתיימו, לפי התנועות שנקלטו.</small>
+      <small>לפי תאריך {basis === 'billing' ? 'חיוב' : 'עסקה'} · לפי התנועות שנקלטו.
+        {(isOpenMonth(a) || isOpenMonth(b)) && ' אחד החודשים עדיין פתוח, והסכומים בו עשויים להשתנות.'}</small>
     </div>
     <div className="plan-output" aria-live="polite">
       <span>השינוי הכולל</span>

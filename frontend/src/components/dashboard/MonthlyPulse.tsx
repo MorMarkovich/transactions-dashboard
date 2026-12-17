@@ -128,6 +128,11 @@ export default function MonthlyPulse(props: Props) {
     ? selectedItem : null
   const repeatedDebits = Boolean(current?.breakdown?.possible_debit_repeats || selectedItem?.possible_debit_repeats)
   const currentPartial = repeatedDebits || selectedItem?.spending_partial === true || current?.spending_partial === true || (current?.settlements?.unresolved_cents ?? 0) > 0
+  // Partiality that comes only from unmatched bank settlements: the recorded
+  // income and expenses are complete, so the net is shown with a caveat tag
+  // instead of being withheld. Suspected duplicate debits/salaries stay hard
+  // blocks — those totals may be double-counted.
+  const partialOnly = currentPartial && !repeatedDebits
   const canCompare = !waiting && !!priorMonth && !currentPartial && !priorItem?.spending_partial
     && !priorItem?.possible_debit_repeats && (!months || !!priorItem)
 
@@ -233,7 +238,12 @@ export default function MonthlyPulse(props: Props) {
             </div>
             <div className="finance-kpi finance-net">
               <span><ArrowUpRight size={16} aria-hidden="true" /> הכנסות פחות הוצאות</span>
-              {repeatedPay ? <strong>נדרשת בדיקת שכר</strong> : currentPartial ? <strong>{repeatedDebits ? 'נדרשת בדיקת חיובים' : 'לא זמין: סיכום הוצאות חלקי'}</strong> : <strong className={net < 0 ? 'amount-negative' : net > 0 ? 'amount-positive' : undefined}>{displayAmount(current ? net : undefined, true)}</strong>}
+              {repeatedPay ? <strong>נדרשת בדיקת שכר</strong> : repeatedDebits ? <strong>נדרשת בדיקת חיובים</strong> : partialOnly ? (
+                <span className="finance-net-value">
+                  <strong className={net < 0 ? 'amount-negative' : net > 0 ? 'amount-positive' : undefined}>{displayAmount(current ? net : undefined, true)}</strong>
+                  <span className="finance-partial-tag">סיכום חלקי</span>
+                </span>
+              ) : <strong className={net < 0 ? 'amount-negative' : net > 0 ? 'amount-positive' : undefined}>{displayAmount(current ? net : undefined, true)}</strong>}
             </div>
           </div>
           </div>

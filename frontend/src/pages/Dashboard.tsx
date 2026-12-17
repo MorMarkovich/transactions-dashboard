@@ -3,6 +3,7 @@ import { defaultMonth } from '../utils/defaultMonth'
 import { formatMonthLabel } from '../utils/monthComparison'
 import { useCategoryColor } from '../hooks/useCategoryColor'
 import MonthlyPulse from '../components/dashboard/MonthlyPulse'
+import AccountBalances from '../components/dashboard/AccountBalances'
 import PendingApprovals from '../components/dashboard/PendingApprovals'
 import ActivityFeed from '../components/dashboard/ActivityFeed'
 import { cardKey } from '../components/dashboard/Wallet'
@@ -919,6 +920,7 @@ export default function Dashboard() {
       {missingMonth && selectedMonth && !scopeLoading && <p role="status" className="finance-muted">
         אין נתונים עבור {formatMonthLabel(missingMonth)} בסינון הזה. מוצג {formatMonthLabel(selectedMonth)}.
       </p>}
+      <AccountBalances sessionId={sessionId} refreshKey={refreshKey} />
       <MonthlyPulse userId={user?.id || 'guest'} sessionId={sessionId} scopedSessionId={scopedSessionId} month={selectedMonth}
         overview={activeOverview} loading={monthOverviewLoading} dateType={dateType} owner={selectedOwner}
         category={category} subcategories={subcategories} refreshKey={refreshKey} calendarDay={calendarDay}

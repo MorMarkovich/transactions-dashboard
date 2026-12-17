@@ -22,7 +22,7 @@ export function BankCard({ cycle }: {cycle: CardCycle}) {
       <path d={cardLines} />
     </svg>
     <div className="plastic-top"><b>{cycle.issuer}</b><Wifi size={23}/></div>
-    <div className="plastic-mid"><span aria-hidden="true" className="chip-metal"/><bdi dir="ltr">{cycle.card && cycle.last_four ? '••••  '+cycle.last_four : cycle.card ? 'כרטיס '+cycle.card : 'ללא מזהה כרטיס'}</bdi></div>
+    <div className="plastic-mid"><span aria-hidden="true" className="chip-metal"/><bdi dir="ltr">{cycle.last_four ? '••••  '+cycle.last_four : cycle.card ? 'כרטיס '+cycle.card : 'ללא מזהה כרטיס'}</bdi></div>
     <div className="plastic-bottom"><span>{cycle.owner || 'ללא בעלים'}</span><span>{formatDate(cycle.billing_date)}</span></div>
   </div>
 }
@@ -61,7 +61,7 @@ export default function Wallet({sessionId,month,owner,onOpen,scopeLoading}:Walle
     {active && <div className="wallet-strip" key={JSON.stringify([month,owner])} aria-label="מחזורי חיוב">
       {cycles.map(c=><button key={cardKey(c)} className={'wallet-mini'+(c.card && c.card%2===0?' blue':'')} onClick={()=>onOpen(c)}>
         <svg viewBox="0 0 120 120" aria-hidden="true"><path d={thumbnailLines}/></svg>
-        <span>{c.issuer} · {c.owner||'ללא בעלים'} <bdi dir="ltr">{c.card && c.last_four?'•• '+c.last_four:c.card?'#'+c.card:'ללא מזהה'}</bdi></span>
+        <span>{c.issuer} · {c.owner||'ללא בעלים'} <bdi dir="ltr">{c.last_four?'•• '+c.last_four:c.card?'#'+c.card:'ללא מזהה'}</bdi></span>
         <strong><bdi dir="ltr">{formatCurrency((c.charges_cents-c.credits_cents)/100)}</bdi></strong>
         <span>חיוב נטו · {formatDate(c.billing_date)}</span>
       </button>)}
@@ -79,7 +79,7 @@ export default function Wallet({sessionId,month,owner,onOpen,scopeLoading}:Walle
         <span>חיובים <bdi dir="ltr">{formatCurrency(active.charges_cents/100)}</bdi></span>
         <span>זיכויים <bdi dir="ltr">{formatCurrency(active.credits_cents/100)}</bdi></span>
       </div>
-      {!active.card && <small>לקבוצה הזו אין מזהה כרטיס. ייתכן שהיא כוללת כמה כרטיסים.</small>}
+      {!active.card && !active.last_four && <small>לקבוצה הזו אין מזהה כרטיס. ייתכן שהיא כוללת כמה כרטיסים.</small>}
     </> : <div className="wallet-blank">
       <WalletCards size={38}/>
       {loading ? 'טוענים מחזורים…' : data === null ? <>

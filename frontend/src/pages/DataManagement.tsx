@@ -499,6 +499,9 @@ export default function DataManagement() {
   }
 
   const uploads = storageInfo?.uploads ?? []
+  // Internal bookkeeping columns (leading underscore, row id) are not user
+  // data — the "columns detected" list shows only real transaction fields.
+  const visibleColumns = (sessionInfo?.columns ?? []).filter((col) => !col.startsWith('_') && col !== 'id')
   const query = sourceSearch.trim().toLowerCase()
   const matchingFiles = sessionFiles.filter(file =>
     [hebOwner(file.name), file.name, file.date_from, file.date_to].join(' ').toLowerCase().includes(query)
@@ -521,7 +524,7 @@ export default function DataManagement() {
       <WorkspaceMetrics label="סיכום נתונים" metrics={[
         { label: 'עותקי נתונים שמורים', value: formatNumber(storageInfo?.transactionSets ?? 0), icon: Database },
         { label: 'הכנסות שמורות', value: formatNumber(incomes.length), icon: Wallet },
-        { label: 'העלאות', value: formatNumber(sessionFiles.length || uploads.length), icon: Upload },
+        { label: 'קבצים שהועלו', value: formatNumber(sessionFiles.length || uploads.length), icon: Upload },
         ...(sessionInfo ? [{ label: 'עסקאות בתצוגה', value: formatNumber(sessionInfo.total_rows), icon: Receipt }] : []),
       ]} />
 
@@ -575,13 +578,13 @@ export default function DataManagement() {
                         {file.total_expenses > 0 && (
                           <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: 'var(--danger)' }}>
                             <TrendingDown size={11} />
-                            {formatCurrency(file.total_expenses)}
+                            הוצאות {formatCurrency(file.total_expenses)}
                           </span>
                         )}
                         {file.total_income > 0 && (
                           <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px', color: 'var(--success)' }}>
                             <TrendingUp size={11} />
-                            {formatCurrency(file.total_income)}
+                            הכנסות {formatCurrency(file.total_income)}
                           </span>
                         )}
                         {file.date_from && file.date_to && (
@@ -688,10 +691,10 @@ export default function DataManagement() {
               <div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
                   <Columns size={14} style={{ color: 'var(--text-muted)' }} />
-                  <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>עמודות שזוהו ({sessionInfo.columns.length})</span>
+                  <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--text-secondary)' }}>עמודות שזוהו ({visibleColumns.length})</span>
                 </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px' }}>
-                  {sessionInfo.columns.map((col) => (
+                  {visibleColumns.map((col) => (
                     <span key={col} style={{
                       padding: '4px 10px',
                       borderRadius: '16px',

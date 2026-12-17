@@ -23,6 +23,7 @@ import IndustryMonthlyChart from '../components/charts/IndustryMonthlyChart'
 import CategoryMonthlyComparison from '../components/charts/CategoryMonthlyComparison'
 import { get_icon } from '../utils/constants'
 import { currentMonthKey, formatCurrency, monthKeyNum } from '../utils/formatting'
+import { isFutureMonth } from '../utils/monthComparison'
 import { transactionsApi } from '../services/api'
 import { useDashboardFilters } from '../context/FilterContext'
 import type {
@@ -189,16 +190,19 @@ export default function MonthlyBreakdown() {
   // Sync month/category defaults when comparison data (re)loads
   useEffect(() => {
     if (!comparison) return
-    if (comparison.months.length) {
+    // Months entirely in the future (a billing cycle dated next month) are
+    // not selectable on this page.
+    const selectableMonths = comparison.months.filter((m) => !isFutureMonth(m))
+    if (selectableMonths.length) {
       // Default to the latest month with real data, not a barely-started billing month
-      const totals = comparison.months.map((m) => comparison.month_totals[m] ?? 0)
+      const totals = selectableMonths.map((m) => comparison.month_totals[m] ?? 0)
       const maxTotal = Math.max(...totals, 0)
-      let defaultIdx = comparison.months.length - 1
+      let defaultIdx = selectableMonths.length - 1
       while (defaultIdx > 0 && totals[defaultIdx] < maxTotal * 0.2) defaultIdx--
       setPieMonth((prev) =>
-        prev && comparison.months.includes(prev)
+        prev && selectableMonths.includes(prev)
           ? prev
-          : comparison.months[defaultIdx])
+          : selectableMonths[defaultIdx])
     }
     if (comparison.categories.length) {
       setSelectedCategory((prev) =>
@@ -211,7 +215,7 @@ export default function MonthlyBreakdown() {
   // Sync stacked-chart month selection when industry data loads
   useEffect(() => {
     if (industryMonthly?.months.length) {
-      setSelectedComparisonMonths(new Set(industryMonthly.months))
+      setSelectedComparisonMonths(new Set(industryMonthly.months.filter((m) => !isFutureMonth(m))))
     }
   }, [industryMonthly])
 
@@ -451,6 +455,7 @@ export default function MonthlyBreakdown() {
         </div>
         <div className="month-strip" dir="ltr" style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: 'var(--space-sm)' }}>
           {[...comparison.months]
+            .filter((m) => !isFutureMonth(m))
             .sort((a, b) => (monthKeyNum(a) ?? 0) - (monthKeyNum(b) ?? 0))
             .map((m) => monthChip(m, m === pieMonth, () => setPieMonth(m)))}
         </div>
@@ -650,6 +655,7 @@ export default function MonthlyBreakdown() {
           {/* Month selector pills */}
           <div className="month-strip" dir="ltr" style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginBottom: 'var(--space-sm)' }}>
             {[...industryMonthly.months]
+              .filter((m) => !isFutureMonth(m))
               .sort((a, b) => (monthKeyNum(a) ?? 0) - (monthKeyNum(b) ?? 0))
               .map((m) =>
               monthChip(m, selectedComparisonMonths.has(m), () => setSelectedComparisonMonths(prev => {
