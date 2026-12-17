@@ -66,6 +66,10 @@ export interface SessionInfo {
   categories: { name: string; count: number; expense_total: number; income_total: number }[];
   months: string[];
   has_billing_date: boolean;
+  /** Bank-reported balances (יתרת עו"ש) per source file, captured by
+   *  bank-sync at scrape time. Absent/empty for snapshots saved before
+   *  balances were captured; card sources never appear here. */
+  account_balances?: { source_file: string; balance: number; as_of: string }[];
 }
 
 export interface MetricsData {
@@ -104,6 +108,11 @@ export interface SessionFileInfo {
   total_income: number;
   date_from: string | null;
   date_to: string | null;
+  /** Bank-reported balance (יתרת עו"ש) for bank source files, with the
+   *  scrape timestamp it was observed at. Null for card files and for
+   *  snapshots saved before balances were captured. */
+  balance?: number | null;
+  balance_as_of?: string | null;
 }
 
 export interface ChartData {

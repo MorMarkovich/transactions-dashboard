@@ -154,14 +154,38 @@ function isPersonalIsracard(t) {
     && (t['_provider'] === 'isracard' || String(t['_source_file'] || '').startsWith('ישראכרט'))
 }
 
+// Balance observations (_account_balance + _balance_as_of, see balance.js)
+// travel as a pair and are NOT fill-if-missing: a re-scrape of the same
+// transaction carries a NEWER observation of the account balance, and the
+// stored row must move to it — otherwise a sync that adds no new rows could
+// never update the balance. Newest as_of wins; an older stamp never
+// downgrades a newer one. Callers only backfill between same-source rows
+// (or pass the pair in `exclude` for cross-source backfills).
+const BALANCE_FIELDS = ['_account_balance', '_balance_as_of']
 function backfillMissing(target, source, exclude = []) {
   let changed = false
   for (const [field, val] of Object.entries(source)) {
     if (exclude.includes(field)) continue
+    if (BALANCE_FIELDS.includes(field)) continue
     if (target[field] === undefined || target[field] === null
         || (field === '_bank_memo' && val && !target[field])) {
       target[field] = val
       changed = true
+    }
+  }
+  if (!exclude.includes('_account_balance')) {
+    const sBal = source['_account_balance']
+    const sAsOf = source['_balance_as_of']
+    if (typeof sBal === 'number' && Number.isFinite(sBal)
+        && typeof sAsOf === 'string' && sAsOf
+        && (typeof target['_account_balance'] !== 'number'
+          || typeof target['_balance_as_of'] !== 'string'
+          || sAsOf >= target['_balance_as_of'])) {
+      if (target['_account_balance'] !== sBal || target['_balance_as_of'] !== sAsOf) {
+        target['_account_balance'] = sBal
+        target['_balance_as_of'] = sAsOf
+        changed = true
+      }
     }
   }
   return changed
@@ -201,7 +225,7 @@ export function mergeSnapshots(existing, fresh) {
       // (_owner: 'joint', its _source_file, …) onto the surviving personal
       // row: a freshly scraped copy would then fail sameSource and be
       // appended again, recreating the duplicate this cleanup removes.
-      backfillMissing(personalByKey.get(txnKey(t)), t, [...SOURCE_FIELDS, 'תאריך_חיוב', 'חודש_חיוב'])
+      backfillMissing(personalByKey.get(txnKey(t)), t, [...SOURCE_FIELDS, 'תאריך_חיוב', 'חודש_חיוב', ...BALANCE_FIELDS])
       removed++
       continue
     }

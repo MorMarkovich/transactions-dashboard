@@ -13,11 +13,16 @@ import { config, assertConfig } from './config.js'
 import { getJSON, SUPABASE_AUTH_KEY } from './secrets.js'
 import { signIn, getLatestSnapshot } from './supabaseClient.js'
 import { txnKey, canonicalTxnDate } from './normalize.js'
+import { balanceObservations, checkBalanceContinuity } from './balance.js'
 import { categorize, categoryFromIssuer, normalizeMerchant } from './categorize.js'
 import { SALARY_KEYWORDS, isSalary } from './income.js'
 
 const ils = (n) =>
   `${n < 0 ? '-' : ''}${Math.abs(n).toLocaleString('he-IL', { minimumFractionDigits: 0, maximumFractionDigits: 0 })} ₪`
+// Agorot-exact variant for the balance-continuity section, where the whole
+// point is a difference that whole-shekel rounding would hide.
+const ils2 = (n) =>
+  `${n < 0 ? '-' : ''}${Math.abs(n).toLocaleString('he-IL', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ₪`
 
 const SALARY_MIN = process.env.SALARY_MIN !== undefined ? Number(process.env.SALARY_MIN) : 0
 
@@ -74,6 +79,26 @@ async function main() {
     ok(`${o}: ${e.count} txns — expenses ${ils(e.expense)}, income ${ils(e.income)}`)
   }
   if (byOwner.has('(untagged)')) warn('Some rows have no _owner tag — they won\'t appear under מור/שלי.')
+
+  // 1c. Balance continuity — the bank-reported balance (יתרת עו"ש) stamped on
+  // the bank rows at scrape time (balance.js) is a reconciliation anchor:
+  // previous balance + the account's own signed transactions between the two
+  // observation dates must equal the latest reported balance.
+  section('Balance continuity (יתרת עו"ש)')
+  const observations = balanceObservations(txns)
+  if (!observations.size) {
+    ok('No bank balance recorded yet — balances are captured from the next sync.')
+  }
+  for (const [source, obs] of observations) {
+    const r = checkBalanceContinuity(txns, source, obs)
+    if (r.status === 'single') {
+      ok(`${source}: balance ${ils2(r.curr.balance)} as of ${canonicalTxnDate(r.curr.asOf)} — first observation; continuity is verified from the next sync.`)
+    } else if (r.status === 'ok') {
+      ok(`${source}: ${ils2(r.prev.balance)} + ${ils2(r.sum)} (${r.count} txns, ${canonicalTxnDate(r.prev.asOf)} → ${canonicalTxnDate(r.curr.asOf)}) = ${ils2(r.curr.balance)}`)
+    } else {
+      warn(`${source}: balance continuity off by ${ils2(r.diff)} — ${ils2(r.prev.balance)} + ${ils2(r.sum)} (${r.count} txns) = ${ils2(r.expected)}, but the bank reported ${ils2(r.curr.balance)} on ${canonicalTxnDate(r.curr.asOf)}.`)
+    }
+  }
 
   // 2. Exact duplicates (should be none after dedup)
   section('Duplicates')
