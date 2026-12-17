@@ -286,6 +286,46 @@
   overflow-wrap: anywhere;
 }
 
+.finance-net-value {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.finance-partial-tag {
+  font-size: .6875rem;
+  font-weight: 600;
+  color: var(--warning, #b45309);
+  border: 1px solid var(--warning, #b45309);
+  border-radius: var(--radius-full, 999px);
+  padding: 1px 8px;
+  white-space: nowrap;
+}
+
+.account-balances {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-sm, 8px);
+  margin-bottom: var(--space-md, 16px);
+}
+
+.account-balance {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full, 999px);
+  background: var(--bg-card);
+  font-size: .875rem;
+  color: var(--text-secondary);
+}
+
+.account-balance svg { flex: 0 0 16px; color: var(--accent); }
+
+.account-balance strong { color: var(--text-primary); }
+
 .finance-action,
 .finance-text-action {
   display: inline-flex;

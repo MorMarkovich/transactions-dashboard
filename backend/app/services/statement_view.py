@@ -64,12 +64,15 @@ def statement_view(df):
 
     Keep unknowns in an explicitly unattributed cycle. Report missing dates
     and unsupported amounts instead of inventing a billing date or currency.
+    A card suffix never identifies or splits a group; it is only exposed as
+    a display label (last_four) when every row of the group agrees on it.
     """
     expenses = spending_rows(drop_neutral_financing(df))
     counted = set(expenses.index)
     cycles = {}
     numbers = {}
     suffixes = defaultdict(set)
+    display_suffixes = defaultdict(set)
     skipped = pending = 0
     for index, row in _statement_rows(df):
         provider = _issuer_code(row.get('_provider'))
@@ -101,6 +104,17 @@ def statement_view(df):
         if identified and re.fullmatch(r'\d{4}', last):
             suffixes[number].add(last)
         day = pd.Timestamp(billed).date().isoformat()
+        # Display-only suffix for this cycle: the rows' suffix column, or a
+        # bare-suffix source ID (a suffix alone is not a stable identity, so
+        # such rows stay unidentified above — but the digits can still label
+        # the group when they are unanimous).
+        suffix = last if re.fullmatch(r'\d{4}', last) else ''
+        if not suffix:
+            bare = re.fullmatch(r'[*•\s-]*(\d{4})', source)
+            if bare:
+                suffix = bare.group(1)
+        if suffix:
+            display_suffixes[(owner, provider, number, day)].add(suffix)
         cycle = cycles.setdefault((owner, provider, number, day), {
             'owner': owner, 'issuer': ISSUERS.get(provider, 'מקור לא מזוהה'),
             'card': number, 'billing_date': day, 'charges_cents': 0, 'credits_cents': 0,
@@ -116,8 +130,8 @@ def statement_view(df):
             'merchant': _text(row.get('תיאור')), 'amount_cents': cents,
             'included': index in counted, 'category': _text(row.get('קטגוריה')),
         })
-    for cycle in cycles.values():
-        digits = suffixes[cycle['card']]
+    for key, cycle in cycles.items():
+        digits = suffixes[cycle['card']] | display_suffixes[key]
         cycle['last_four'] = next(iter(digits)) if len(digits) == 1 else None
         cycle['rows'].sort(key=lambda item: item['day'], reverse=True)
     return {'skipped': skipped, 'pending': pending,

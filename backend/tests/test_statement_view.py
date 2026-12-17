@@ -34,10 +34,34 @@ def test_card_cycles_separate_owner_source_and_period_and_preserve_unknowns():
             assert len({entry['card'] for entry in july}) == 4
             assert july[0]['charges_cents'] == 9991 and july[0]['credits_cents'] == 2001
             assert july[0]['spending_cents'] == 7990
-            assert july[-1]['card'] is None and july[-1]['last_four'] is None
+            # Unidentified group, but every row agrees on suffix 1234 (via the
+            # suffix column and a bare-suffix source ID), so it labels the cycle.
+            assert july[-1]['card'] is None and july[-1]['last_four'] == '1234'
             assert july[-1]['charges_cents'] == 1000
             assert 'stable-a' not in str(result)
             pd.testing.assert_frame_equal(before, sessions[sid])
+        finally:
+            _remove_session(sid)
+
+
+def test_unidentified_cycle_suffix_label_requires_unanimous_suffix():
+    # No stable source ID at all: a unanimous suffix column labels the group,
+    # a split suffix leaves it unlabeled, and grouping never splits by suffix.
+    rows = [row(-10, 'One card', **{'ארבע ספרות אחרונות': '2478'}),
+            row(-20, 'Same card', **{'ארבע ספרות אחרונות': '2478'}),
+            row(-30, 'Other owner', _owner='B', **{'ארבע ספרות אחרונות': '9688'}),
+            row(-40, 'Mixed A', _owner='C', **{'ארבע ספרות אחרונות': '1111'}),
+            row(-50, 'Mixed B', _owner='C', **{'ארבע ספרות אחרונות': '2222'})]
+    with TestClient(app) as c:
+        sid = c.post('/api/restore-session', json={'transactions': rows}).json()['session_id']
+        try:
+            result = c.get('/api/card-statements', params={'sessionId': sid}).json()
+            by_owner = {cycle['owner']: cycle for cycle in result['cycles']}
+            assert by_owner['A']['card'] is None and by_owner['A']['last_four'] == '2478'
+            assert by_owner['A']['charges_cents'] == 3000
+            assert by_owner['B']['last_four'] == '9688'
+            assert by_owner['C']['card'] is None and by_owner['C']['last_four'] is None
+            assert by_owner['C']['charges_cents'] == 9000
         finally:
             _remove_session(sid)
 

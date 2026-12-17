@@ -16,9 +16,12 @@ export default function HistoryPlot({months,selected,onSelect}:Props) {
   const [metric,setMetric]=useState<'amount'|'income'>('amount')
   const idx=months.findIndex(m=>m.month===selected)
   const start=Math.max(0,Math.min(months.length-6,idx<0?months.length-6:idx-4))
+  // A partial month's recorded total is real data — plot it and flag it with
+  // † below. Only suspected duplicate debits/salaries (totals that may be
+  // double-counted) and missing values are withheld from the line.
   const points=months.slice(start,start+6).map(m=>({
     ...m,
-    amount: m.spending_partial || m.possible_debit_repeats || !Number.isFinite(m.amount) ? null : m.amount,
+    amount: m.possible_debit_repeats || !Number.isFinite(m.amount) ? null : m.amount,
     income: m.possible_salary_repeats || !Number.isFinite(m.income) ? null : m.income,
     label:formatMonthLabel(m.month).split(' ')[0],
   }))
@@ -58,12 +61,13 @@ export default function HistoryPlot({months,selected,onSelect}:Props) {
         aria-pressed={selected === m.month} onClick={() => onSelect(m.month)}>
         <span className="tick-full">{m.label}</span>
         <span className="tick-short">{m.month.slice(0, 2)}/{m.month.slice(-2)}</span>
-        {m[metric] == null ? ' †' : isOpenMonth(m.month) ? '*' : ''}
+        {m[metric] == null || (metric === 'amount' && m.spending_partial) ? ' †' : isOpenMonth(m.month) ? '*' : ''}
       </button>)}
     </div>
-    {points.some(m=>m[metric]==null)&&<small>† חודשים עם סיכום חסר או חלקי הושמטו מהקו.
+    {points.some(m=>m[metric]==null)&&<small>† חודשים עם סיכום חסר הושמטו מהקו.
       {repeats && (metric === 'income' ? ' גם הכנסות שיש בהן חשש לכפל משכורות הושמטו.' : ' גם הוצאות שיש בהן חשש לכפל חיובים הושמטו.')}
     </small>}
+    {metric==='amount'&&points.some(m=>m.spending_partial&&m.amount!=null)&&<small>† חודשים עם סיכום חלקי מוצגים לפי ההוצאות שנקלטו.</small>}
     {points.some(m=>isOpenMonth(m.month))&&<small>* חודש פתוח או עתידי</small>}
   </div>
 }

@@ -12,9 +12,9 @@ import { formatCurrency, formatDate } from '../utils/formatting'
 import { formatMonthLabel } from '../utils/monthComparison'
 
 const money = (cents: number) => <bdi dir="ltr">{formatCurrency(cents / 100)}</bdi>
-const label = (cycle: CardCycle) => cycle.card
-  ? 'כרטיס ' + cycle.card + (cycle.last_four ? ' · •••• ' + cycle.last_four : '')
-  : 'ללא מזהה כרטיס'
+const label = (cycle: CardCycle) => cycle.last_four
+  ? 'כרטיס •••• ' + cycle.last_four
+  : cycle.card ? 'כרטיס ' + cycle.card : 'ללא מזהה כרטיס'
 const period = (date: string) => date.slice(5, 7) + '/' + date.slice(0, 4)
 
 function CompareAmount({ net }: { net: number }) {
@@ -25,7 +25,7 @@ function CompareAmount({ net }: { net: number }) {
   return (
     <div className="statement-check">
       <label htmlFor="statement-total"><FileText size={17} /> סכום החיוב בדוח המקורי</label>
-      <input id="statement-total" inputMode="decimal" dir="ltr" placeholder="0.00" value={value}
+      <input id="statement-total" inputMode="decimal" dir="ltr" placeholder="הזינו סכום מהדוח" value={value}
         onChange={event => setValue(event.target.value)} />
       <p role="status">{!value ? 'להשוואה בלבד. הסכום לא נשמר.' : amount === null ? 'יש להזין סכום עם עד שתי ספרות אחרי הנקודה.'
         : amount === net ? 'הסכומים זהים. העסקאות עצמן טרם אומתו.' :
@@ -54,7 +54,7 @@ function Statement({ cycle }: { cycle: CardCycle }) {
           <CompareAmount net={net} />
         </section>
       </div>
-      {!cycle.card && <p className="statement-note">הפירוט מקובץ לפי בעלים, חברה ומועד חיוב. ייתכן שהוא כולל כמה כרטיסים. אפשר להשוות רק לדוח שמכסה את אותה קבוצה.</p>}
+      {!cycle.card && !cycle.last_four && <p className="statement-note">הפירוט מקובץ לפי בעלים, חברה ומועד חיוב. ייתכן שהוא כולל כמה כרטיסים. אפשר להשוות רק לדוח שמכסה את אותה קבוצה.</p>}
       <section className="statement-rows">
         <header className="desk-title"><h2>פירוט התנועות</h2>
           <label className="quick-query"><Search size={17}/><input type="search" aria-label="חיפוש בתנועות הכרטיס" placeholder="בית עסק או קטגוריה" value={query} onChange={e=>setQuery(e.target.value)}/></label>
