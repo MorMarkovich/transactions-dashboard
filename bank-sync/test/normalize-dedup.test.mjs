@@ -88,3 +88,41 @@ test('legacy joint Isracard row with no personal counterpart is kept', () => {
   assert.equal(merged.length, 1)
   assert.equal(removed, 0)
 })
+
+test('joint cleanup does not copy identity tags onto the personal row', () => {
+  const base = {
+    'תאריך': '2026-08-26',
+    'סכום': -1250,
+    'תיאור': 'L.B.Y GROUP (תשלום 1/2)',
+    '_provider': 'isracard',
+  }
+  const joint = { ...base, '_source_file': 'ישראכרט (joint)', '_owner': 'joint' }
+  const personal = { ...base, '_source_file': 'ישראכרט (מור)' } // no _owner stored
+  const fresh = { ...base, '_source_file': 'ישראכרט (מור)', '_owner': 'מור' }
+  const { merged, added, removed } = mergeSnapshots([joint, personal], [fresh])
+  assert.equal(merged.length, 1)
+  assert.equal(added, 0)
+  assert.equal(removed, 1)
+  assert.equal(merged[0]['_owner'], 'מור')
+})
+
+test('rows differing only in card suffix or billing cycle both survive', () => {
+  const charge = (extra) => ({
+    'תאריך': '2026-11-24',
+    'סכום': -1800,
+    'תיאור': 'חיוב זהה',
+    '_provider': 'isracard',
+    '_source_file': 'ישראכרט (מור)',
+    ...extra,
+  })
+  const bySuffix = mergeSnapshots(
+    [charge({ 'ארבע ספרות אחרונות': '1234' }), charge({ 'ארבע ספרות אחרונות': '5678' })],
+    [],
+  )
+  assert.equal(bySuffix.merged.length, 2)
+  const byCycle = mergeSnapshots(
+    [charge({ 'תאריך_חיוב': '2026-12-02' }), charge({ 'תאריך_חיוב': '2027-01-02' })],
+    [],
+  )
+  assert.equal(byCycle.merged.length, 2)
+})
