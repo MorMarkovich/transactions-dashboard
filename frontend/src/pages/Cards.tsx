@@ -12,9 +12,9 @@ import { formatCurrency, formatDate } from '../utils/formatting'
 import { formatMonthLabel } from '../utils/monthComparison'
 
 const money = (cents: number) => <bdi dir="ltr">{formatCurrency(cents / 100)}</bdi>
-const label = (cycle: CardCycle) => cycle.last_four
-  ? 'כרטיס •••• ' + cycle.last_four
-  : cycle.card ? 'כרטיס ' + cycle.card : 'ללא מזהה כרטיס'
+const label = (cycle: CardCycle) => cycle.card
+  ? 'כרטיס ' + cycle.card + (cycle.last_four ? ' · •••• ' + cycle.last_four : '')
+  : cycle.last_four ? 'כרטיס •••• ' + cycle.last_four : 'ללא מזהה כרטיס'
 const period = (date: string) => date.slice(5, 7) + '/' + date.slice(0, 4)
 
 function CompareAmount({ net }: { net: number }) {
