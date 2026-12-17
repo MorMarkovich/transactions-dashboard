@@ -169,7 +169,7 @@ async function main() {
   console.log('  • Added/updated a LOGIN, or want new transactions? → `npm run sync` (merges; never wipes).')
   console.log('  • `npm run resync` does a full re-pull. It now keeps data for any account that fails,')
   console.log('    but a working sync is still safer — avoid it while a provider (e.g. Isracard) is blocked.')
-  console.log('(Re-running setup keeps the same token. To rotate it, run `npm run secrets:clear` first.)')
+  console.log('(Re-running setup keeps the same token. To rotate ONLY the token, run `npm run token:rotate`.)')
 }
 
 withLocalSyncLock(main).catch((e) => { console.error('setup failed:',safeErrorCode(e,'SYNC_SETUP_REQUIRED')); process.exit(1) })
