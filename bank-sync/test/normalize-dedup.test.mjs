@@ -55,3 +55,36 @@ test('identical-looking rows on different accounts both survive', () => {
   assert.equal(merged.length, 2)
   assert.equal(removed, 0)
 })
+
+test('legacy joint Isracard copy of a personal-card row is dropped, personal kept', () => {
+  const charge = (source, owner) => ({
+    'תאריך': '2026-08-26',
+    'סכום': -1250,
+    'תיאור': 'L.B.Y GROUP (תשלום 1/2)',
+    '_provider': 'isracard',
+    '_source_file': source,
+    '_owner': owner,
+  })
+  // Joint copy stored first — order must not decide which row survives.
+  const { merged, removed } = mergeSnapshots(
+    [charge('ישראכרט (joint)', 'joint'), charge('ישראכרט (מור)', 'מור')],
+    [],
+  )
+  assert.equal(merged.length, 1)
+  assert.equal(merged[0]['_source_file'], 'ישראכרט (מור)')
+  assert.equal(removed, 1)
+})
+
+test('legacy joint Isracard row with no personal counterpart is kept', () => {
+  const jointOnly = {
+    'תאריך': '2026-08-20',
+    'סכום': -99,
+    'תיאור': 'חיוב ישן',
+    '_provider': 'isracard',
+    '_source_file': 'ישראכרט (joint)',
+    '_owner': 'joint',
+  }
+  const { merged, removed } = mergeSnapshots([jointOnly], [])
+  assert.equal(merged.length, 1)
+  assert.equal(removed, 0)
+})
