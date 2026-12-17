@@ -107,44 +107,86 @@ export function normalizeTxn(raw, account, ruleMap, ownerKeywords) {
   return txn
 }
 
-// Dedup key — matches the backend's dedup columns [תאריך, סכום, תיאור].
+// Legacy/uploaded rows may carry a full timestamp ("2026-08-06T00:00:00")
+// while freshly scraped rows carry a plain date ("2026-08-06"). Both are the
+// same calendar day, so dedup must compare the date part only — comparing the
+// raw strings let the same salary land twice (Aug–Nov 2026).
+export function canonicalTxnDate(value) {
+  const s = String(value ?? '')
+  return /^\d{4}-\d{2}-\d{2}/.test(s) ? s.slice(0, 10) : s
+}
+
+// Dedup key — matches the backend's dedup columns [תאריך, סכום, תיאור],
+// with the date canonicalized as above.
 export function txnKey(t) {
-  return `${t['תאריך']}|${t['סכום']}|${t['תיאור']}`
+  return `${canonicalTxnDate(t['תאריך'])}|${t['סכום']}|${t['תיאור']}`
+}
+
+// Two rows with the same txnKey are the same transaction only when their
+// source tags agree (or one side is untagged, as legacy rows can be).
+// Identical-looking rows on different accounts are distinct purchases and
+// must survive — same boundary the backend restore dedup keeps.
+const SOURCE_FIELDS = ['_provider', '_source_file', '_owner']
+function sameSource(a, b) {
+  return SOURCE_FIELDS.every((f) => !a[f] || !b[f] || a[f] === b[f])
+}
+
+function backfillMissing(target, source) {
+  let changed = false
+  for (const [field, val] of Object.entries(source)) {
+    if (target[field] === undefined || target[field] === null
+        || (field === '_bank_memo' && val && !target[field])) {
+      target[field] = val
+      changed = true
+    }
+  }
+  return changed
 }
 
 /**
  * Merge freshly-scraped rows into the existing snapshot, dropping duplicates by
- * txnKey. Returns { merged, added }. Existing rows are kept as-is (they already
- * carry server-side categories); new rows are appended; ids are reassigned.
+ * txnKey. Returns { merged, added, enriched, removed }. Existing duplicates
+ * already stored in the snapshot (same key, same source) are collapsed too, so
+ * a normal sync repairs a snapshot that accumulated them. Existing rows are
+ * otherwise kept as-is (they already carry server-side categories); new rows
+ * are appended; ids are reassigned.
  */
 export function mergeSnapshots(existing, fresh) {
-  const merged = [...(existing || [])]
-  const byKey = new Map(merged.map((t) => [txnKey(t), t]))
+  const merged = []
+  const byKey = new Map()
   let added = 0
   let enriched = 0
-  for (const t of fresh) {
+  let removed = 0
+  const findMatch = (t) => (byKey.get(txnKey(t)) || []).find((row) => sameSource(row, t))
+  const index = (t) => {
     const k = txnKey(t)
-    const existingRow = byKey.get(k)
+    if (!byKey.has(k)) byKey.set(k, [])
+    byKey.get(k).push(t)
+  }
+  for (const t of existing || []) {
+    const kept = findMatch(t)
+    if (kept) {
+      backfillMissing(kept, t)
+      removed++
+      continue
+    }
+    merged.push(t)
+    index(t)
+  }
+  for (const t of fresh) {
+    const existingRow = findMatch(t)
     if (existingRow) {
       // Same transaction — never double-count, but backfill any fields the
       // stored row is missing (e.g. account tags added in a later version).
-      let changed = false
-      for (const [field, val] of Object.entries(t)) {
-        if (existingRow[field] === undefined || existingRow[field] === null
-            || (field === '_bank_memo' && val && !existingRow[field])) {
-          existingRow[field] = val
-          changed = true
-        }
-      }
-      if (changed) enriched++
+      if (backfillMissing(existingRow, t)) enriched++
       continue
     }
-    byKey.set(k, t)
+    index(t)
     merged.push(t)
     added++
   }
   merged.forEach((t, i) => { t.id = i })
-  return { merged, added, enriched }
+  return { merged, added, enriched, removed }
 }
 
 /**
