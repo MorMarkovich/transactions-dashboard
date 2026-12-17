@@ -88,10 +88,22 @@ return async function scrapeProviderDetailed(provider, credentials, { monthsBack
   }
 
   const txns = []
+  const accounts = []
   for (const account of result.accounts || []) {
     for (const t of account.txns || []) txns.push(t)
+    // Bank scrapers report the account's current balance (יתרת עו"ש) next to
+    // its transactions; card scrapers leave it undefined. Keep it (with the
+    // account number, for matching) so the sync can stamp it onto the rows —
+    // it used to be flattened away here. See balance.js.
+    const balance = Number(account.balance)
+    if (Number.isFinite(balance)) {
+      accounts.push({
+        accountNumber: account.accountNumber != null ? String(account.accountNumber) : null,
+        balance,
+      })
+    }
   }
-  return {transactions:txns,pending}
+  return {transactions:txns,pending,accounts}
 }
 }
 const defaultAdapter=superviseScrape

@@ -590,6 +590,13 @@ export default function DataManagement() {
                             {file.date_from} — {file.date_to}
                           </span>
                         )}
+                        {file.balance != null && (
+                          <span style={{ display: 'inline-flex', alignItems: 'center', gap: '4px' }} title="היתרה כפי שדווחה על ידי הבנק בסנכרון האחרון">
+                            <Wallet size={11} />
+                            יתרת חשבון {formatCurrency(file.balance)}
+                            {file.balance_as_of && <> · נכון ל־{formatDate(file.balance_as_of)}</>}
+                          </span>
+                        )}
                       </div>
                     </div>
                     <Button

@@ -1359,6 +1359,37 @@ def get_similar_transactions(
     ]}
 
 
+def _account_balances(df):
+    """Bank-reported account balances (יתרת עו"ש), newest per source file.
+
+    bank-sync stamps every bank row with the balance the bank reported at
+    scrape time (_account_balance + _balance_as_of — see
+    bank-sync/src/balance.js). The newest observation per source file is the
+    current balance; rows stamped by earlier syncs keep their older stamps,
+    which is also the balance history. Snapshots saved before the feature
+    carry no stamps → []. Card sources never carry a balance.
+    """
+    if '_account_balance' not in df.columns or '_balance_as_of' not in df.columns \
+            or '_source_file' not in df.columns:
+        return []
+    work = df
+    if '_is_bank_row' in work.columns:
+        work = work[work['_is_bank_row'] == True]  # noqa: E712 — elementwise, NaN-safe
+    work = work.dropna(subset=['_account_balance', '_balance_as_of'])
+    out = []
+    for name, group in work.groupby('_source_file'):
+        if group.empty:
+            continue
+        # ISO-8601 UTC timestamps sort chronologically as strings.
+        row = group.loc[group['_balance_as_of'].astype(str).idxmax()]
+        out.append({
+            "source_file": str(name),
+            "balance": round(_sanitize(float(row['_account_balance'])), 2),
+            "as_of": str(row['_balance_as_of']),
+        })
+    return out
+
+
 @router.get("/session-files")
 @_offload
 def get_session_files(sessionId: str = Query(...)):
@@ -1370,6 +1401,7 @@ def get_session_files(sessionId: str = Query(...)):
     if '_source_file' not in df.columns:
         return {"files": []}
 
+    balances = {b["source_file"]: b for b in _account_balances(df)}
     files = []
     for name, group in df.groupby('_source_file'):
         active = drop_neutral_financing(group)
@@ -1382,6 +1414,7 @@ def get_session_files(sessionId: str = Query(...)):
             if not valid_dates.empty:
                 date_from = str(valid_dates.min().date())
                 date_to = str(valid_dates.max().date())
+        bal = balances.get(str(name))
         files.append({
             "name": str(name),
             "transaction_count": len(group),
@@ -1391,6 +1424,10 @@ def get_session_files(sessionId: str = Query(...)):
             "total_income": round(_sanitize(float(income['סכום'].sum())), 2) if not income.empty else 0,
             "date_from": date_from,
             "date_to": date_to,
+            # Bank-reported balance (bank sources only; null for cards and
+            # for snapshots saved before balances were captured).
+            "balance": bal["balance"] if bal else None,
+            "balance_as_of": bal["as_of"] if bal else None,
         })
 
     return {"files": files}
@@ -1505,6 +1542,9 @@ def get_session_info(sessionId: str = Query(...)):
         "categories": categories,
         "months": months,
         "has_billing_date": bool('תאריך_חיוב' in df.columns and df['תאריך_חיוב'].notna().any()),
+        # Bank-reported balances (יתרת עו"ש) per source file, newest first
+        # observation wins; [] when the snapshot predates balance capture.
+        "account_balances": _account_balances(df),
     }
 
 

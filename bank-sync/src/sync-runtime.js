@@ -6,7 +6,8 @@ import {withLocalSyncLock} from './local-sync-lock.js'
 import { safeErrorCode, safeError } from './safe-errors.js'
 import { config, assertConfig } from './config.js'
 import { getJSON, credKey, getAccounts, SUPABASE_AUTH_KEY } from './secrets.js'
-import { PROVIDER_LABELS, isRetiredAccount } from './providers.js'
+import { PROVIDER_LABELS, isRetiredAccount, isBankProvider } from './providers.js'
+import { resolveAccountBalance, stampBalance } from './balance.js'
 import { scrapeAccountWithPending } from './pending-runtime.js'
 import { normalizeTxn, mergeSnapshots } from './normalize.js'
 import { buildRuleMap } from './categorize.js'
@@ -108,13 +109,27 @@ async function runSyncUnlocked(log = () => {}, { fresh = false, onProgress = () 
       const raw=collected.transactions
       if(collected.pendingStatus) pendingStatuses[acct.key]=collected.pendingStatus
       if(collected.pendingStatus) log(`אישורים זמניים: ${collected.pendingStatus}`)
+      // Bank scrapers also report the account's current balance (יתרת עו"ש);
+      // stamp it onto this run's rows so the snapshot carries it (balance.js)
+      // and `npm run check` can verify continuity between observations.
+      // Card accounts report no balance and are never stamped.
+      const balanceAsOf = new Date().toISOString()
+      const bankAccount = isBankProvider(acct.provider)
+      let stampedBalance = null
       let count = 0
       for (const t of raw) {
         const n = normalizeTxn(t, acct, ruleMap, config.ownerKeywords)
-        if (n) { freshTxns.push(n); count++ }
+        if (n) {
+          if (bankAccount) {
+            const bal = resolveAccountBalance(collected.accounts, t)
+            if (bal !== null) { stampBalance(n, bal, balanceAsOf); stampedBalance = bal }
+          }
+          freshTxns.push(n); count++
+        }
       }
       byProvider[acct.key] = count
       log(`${acct.label || acct.key}: ${count} עסקאות`)
+      if (stampedBalance !== null) log(`יתרת עו"ש ${acct.label || acct.key}: ${stampedBalance} ₪ (נכון ל-${balanceAsOf.slice(0, 10)})`)
     } catch (err) {
       if (safeErrorCode(err) === 'BANK_CLEANUP_REQUIRED') throw err
       errors[acct.key] = safeErrorCode(err, 'BANK_SCRAPE_FAILED')
