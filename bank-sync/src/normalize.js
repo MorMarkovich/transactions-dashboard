@@ -126,9 +126,17 @@ export function txnKey(t) {
 // source tags agree (or one side is untagged, as legacy rows can be).
 // Identical-looking rows on different accounts are distinct purchases and
 // must survive — same boundary the backend restore dedup keeps.
-const SOURCE_FIELDS = ['_provider', '_source_file', '_owner']
+// Same identity fields the backend restore dedup keeps
+// (backend/app/services/source_identity.py), plus the billing cycle.
+const SOURCE_FIELDS = ['_provider', '_source_file', '_owner', '_is_bank_row',
+  '_card_source_id', 'ארבע ספרות אחרונות', '_source_transaction_id']
+const isMissing = (v) => v === undefined || v === null || v === ''
 function sameSource(a, b) {
-  return SOURCE_FIELDS.every((f) => !a[f] || !b[f] || a[f] === b[f])
+  if (!SOURCE_FIELDS.every((f) => isMissing(a[f]) || isMissing(b[f]) || a[f] === b[f])) return false
+  const cycleA = a['תאריך_חיוב']
+  const cycleB = b['תאריך_חיוב']
+  return isMissing(cycleA) || isMissing(cycleB)
+    || canonicalTxnDate(cycleA) === canonicalTxnDate(cycleB)
 }
 
 // "ישראכרט (joint)" is a legacy label: the configured accounts are the two
@@ -146,9 +154,10 @@ function isPersonalIsracard(t) {
     && (t['_provider'] === 'isracard' || String(t['_source_file'] || '').startsWith('ישראכרט'))
 }
 
-function backfillMissing(target, source) {
+function backfillMissing(target, source, exclude = []) {
   let changed = false
   for (const [field, val] of Object.entries(source)) {
+    if (exclude.includes(field)) continue
     if (target[field] === undefined || target[field] === null
         || (field === '_bank_memo' && val && !target[field])) {
       target[field] = val
@@ -188,7 +197,11 @@ export function mergeSnapshots(existing, fresh) {
   }
   for (const t of existing || []) {
     if (isLegacyJointIsracard(t) && personalByKey.has(txnKey(t))) {
-      backfillMissing(personalByKey.get(txnKey(t)), t)
+      // Cross-source backfill must not copy the legacy row's identity tags
+      // (_owner: 'joint', its _source_file, …) onto the surviving personal
+      // row: a freshly scraped copy would then fail sameSource and be
+      // appended again, recreating the duplicate this cleanup removes.
+      backfillMissing(personalByKey.get(txnKey(t)), t, [...SOURCE_FIELDS, 'תאריך_חיוב', 'חודש_חיוב'])
       removed++
       continue
     }
