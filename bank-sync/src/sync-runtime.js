@@ -140,7 +140,8 @@ async function runSyncUnlocked(log = () => {}, { fresh = false, onProgress = () 
       log(`שומר ${baseRows.length} עסקאות קיימות מחשבונות שנכשלו (${[...failedLabels].join(', ')}) כדי לא למחוק אותן`)
     }
   }
-  const { merged, added, enriched } = mergeSnapshots(baseRows, freshTxns)
+  const { merged, added, enriched, removed } = mergeSnapshots(baseRows, freshTxns)
+  if (removed) log(`הוסרו ${removed} עסקאות כפולות מה-snapshot הקיים`)
 
   // Re-attribute boundary salaries to a consistent month (applies to existing
   // rows too, so historical months get corrected).
@@ -161,7 +162,7 @@ async function runSyncUnlocked(log = () => {}, { fresh = false, onProgress = () 
       const newId = await insertSnapshot(supabase, userId, merged)
       await deleteOtherSnapshots(supabase, userId, newId)
     }
-  } else if (added > 0 || enriched > 0 || shifted > 0) {
+  } else if (added > 0 || enriched > 0 || shifted > 0 || removed > 0) {
     log(`שומר snapshot (${merged.length} עסקאות, ${added} חדשות${enriched ? `, ${enriched} עודכנו` : ''})…`)
     const newId = await insertSnapshot(supabase, userId, merged)
     // Keep a small recovery window without letting routine syncs grow the
@@ -171,5 +172,5 @@ async function runSyncUnlocked(log = () => {}, { fresh = false, onProgress = () 
     log('אין שינויים — לא נשמר snapshot חדש.')
   }
 
-  return { success: true, fresh, added, enriched, shifted, total: merged.length, byProvider, errors, pendingStatuses }
+  return { success: true, fresh, added, enriched, removed, shifted, total: merged.length, byProvider, errors, pendingStatuses }
 }

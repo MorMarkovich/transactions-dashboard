@@ -12,7 +12,7 @@ import path from 'node:path'
 import { config, assertConfig } from './config.js'
 import { getJSON, SUPABASE_AUTH_KEY } from './secrets.js'
 import { signIn, getLatestSnapshot } from './supabaseClient.js'
-import { txnKey } from './normalize.js'
+import { txnKey, canonicalTxnDate } from './normalize.js'
 import { categorize, categoryFromIssuer, normalizeMerchant } from './categorize.js'
 import { SALARY_KEYWORDS, isSalary } from './income.js'
 
@@ -88,7 +88,7 @@ async function main() {
   section('Possible double counts (review)')
   const byAmtDay = new Map()
   for (const t of txns) {
-    const key = `${t['תאריך']}|${Math.abs(Number(t['סכום']) || 0)}`
+    const key = `${canonicalTxnDate(t['תאריך'])}|${Math.abs(Number(t['סכום']) || 0)}`
     if (!byAmtDay.has(key)) byAmtDay.set(key, [])
     byAmtDay.get(key).push(t)
   }
