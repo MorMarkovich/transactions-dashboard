@@ -17,7 +17,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from app.core.constants import (  # noqa: E402
-    CHECK_WITHDRAWAL_KEYWORDS, STANDING_ORDER_KEYWORDS,
+    CHECK_WITHDRAWAL_KEYWORDS, STANDING_ORDER_KEYWORDS, DEPOSIT_MARKER,
     _CATEGORY_KEYWORDS, _EXACT_WORD_KEYWORDS, BOUNDED_KEYWORDS,
     AI_CATEGORY, AI_SUBCATEGORY, AI_OVERRIDE_KEYWORDS,
     FOREIGN_EXEMPT_KEYWORDS, ISSUER_CATEGORY_RULES,
@@ -67,6 +67,10 @@ content = f"""// GENERATED FILE — do not edit by hand.
 const CHECK_WITHDRAWAL_KEYWORDS = {js(CHECK_WITHDRAWAL_KEYWORDS)}
 
 const STANDING_ORDER_KEYWORDS = {js(STANDING_ORDER_KEYWORDS)}
+
+// Deposit marker (הפקדת …): money paid INTO the account — the check-withdrawal
+// override must never claim such rows. Mirrors constants.DEPOSIT_MARKER.
+const DEPOSIT_MARKER = {js(DEPOSIT_MARKER)}
 
 // keyword → category, in priority order. Mirrors _CATEGORY_KEYWORDS.
 const CATEGORY_KEYWORDS = {js_obj_of_lists(_CATEGORY_KEYWORDS)}
@@ -220,10 +224,15 @@ export function categorize(description) {{
 
   if (d.includes('פסגות') || d.includes('psagot')) cat = 'העברה להשקעות'
 
-  for (const kw of CHECK_WITHDRAWAL_KEYWORDS) {{
-    const k = kw.toLowerCase()
-    const hit = k.length <= 3 ? boundaryMatch(d, k) : d.includes(k)
-    if (hit) cat = 'הוצאות שוטפות'
+  // A deposit (הפקדת שיקים / הפקדת מזומן) is not a check withdrawal — skip
+  // the override so the keyword pass can route it to העברת כספים.
+  const isDeposit = d.includes(DEPOSIT_MARKER)
+  if (!isDeposit) {{
+    for (const kw of CHECK_WITHDRAWAL_KEYWORDS) {{
+      const k = kw.toLowerCase()
+      const hit = k.length <= 3 ? boundaryMatch(d, k) : d.includes(k)
+      if (hit) cat = 'הוצאות שוטפות'
+    }}
   }}
 
   for (const kw of STANDING_ORDER_KEYWORDS) {{

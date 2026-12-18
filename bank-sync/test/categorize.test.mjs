@@ -584,3 +584,67 @@ test('online API and media billing descriptors are not trip purchases', () => {
     assert.notEqual(categorize(desc), 'טיסות ותיירות')
   }
 })
+
+// ── Car wash vs the bare 'סופר' grocery keyword ──────────────────────────────
+test('Super Wash car wash → הוצאות משתנות (טיפולים רכב), not groceries', () => {
+  // The brand 'סופר וואש' collided with the bare 'סופר' (supermarket) keyword.
+  assert.equal(categorize('סופר וואש שטיפה אמרי'), 'הוצאות משתנות')
+  assert.equal(subcategorize('הוצאות משתנות', 'סופר וואש שטיפה אמרי'), 'טיפולים רכב')
+  // Supermarkets whose names merely start with סופר stay groceries.
+  assert.equal(categorize('סופר יהודה'), 'אוכל')
+  assert.equal(categorize('סופר דוש'), 'אוכל')
+  assert.equal(categorize('סופר פארם דיזנגוף'), 'פארם')
+})
+
+// ── Deposits are money IN, never withdrawals ────────────────────────────────
+test('branch deposits → העברת כספים, never משיכת מזומן / שכר דירה', () => {
+  assert.equal(categorize('הפקדת מזומן בסניף'), 'העברת כספים')
+  assert.equal(categorize('הפקדת מזומן'), 'העברת כספים')
+  // A deposited cheque is not a withdrawn (rent) cheque either.
+  assert.equal(categorize('הפקדת שיקים'), 'העברת כספים')
+  assert.equal(categorize('הפקדת שיק'), 'העברת כספים')
+  // Real withdrawals keep their categories.
+  assert.equal(categorize('משיכת מזומן כספומט'), 'משיכת מזומן')
+  assert.equal(categorize('משיכת שיקים'), 'הוצאות שוטפות')
+  assert.equal(subcategorize('הוצאות שוטפות', 'משיכת שיקים'), 'שכר דירה')
+  // A salary deposit has no catalog entry of its own — stays שונות.
+  assert.equal(categorize('הפקדת שכר מעסיק'), 'שונות')
+})
+
+test('normalizeTxn: a bank cash deposit lands in העברת כספים', () => {
+  const t = normalizeTxn(
+    { date: '2026-12-11T12:00:00', chargedAmount: 1000, description: 'הפקדת מזומן בסניף' },
+    'discount', new Map(),
+  )
+  assert.equal(t['קטגוריה'], 'העברת כספים')
+  assert.equal(t['סכום'], 1000)
+})
+
+test('refreshMiscCategories repairs stored deposits stamped as withdrawals', () => {
+  const txns = [
+    // The live bug: a +₪1,000 branch cash deposit stored as a cash withdrawal.
+    { 'תיאור': 'הפקדת מזומן בסניף', 'קטגוריה': 'משיכת מזומן', 'סכום': 1000 },
+    // A cheque deposit stamped as rent by the check-withdrawal override.
+    { 'תיאור': 'הפקדת שיקים', 'קטגוריה': 'הוצאות שוטפות', 'קטגוריה_משנה': 'שכר דירה', 'סכום': 2500 },
+    // A REAL cash withdrawal (expense) keeps its category.
+    { 'תיאור': 'משיכת מזומן כספומט', 'קטגוריה': 'משיכת מזומן', 'סכום': -500 },
+    // An unrelated income row is still never second-guessed.
+    { 'תיאור': 'העברה נכנסת מחשבון', 'קטגוריה': 'העברת כספים', 'סכום': 700 },
+  ]
+  const changed = refreshMiscCategories(txns, new Map())
+  assert.equal(changed, 2)
+  assert.equal(txns[0]['קטגוריה'], 'העברת כספים')
+  assert.equal(txns[1]['קטגוריה'], 'העברת כספים')
+  assert.equal(txns[1]['קטגוריה_משנה'], '')
+  assert.equal(txns[2]['קטגוריה'], 'משיכת מזומן')
+  assert.equal(txns[3]['קטגוריה'], 'העברת כספים')
+})
+
+test('refreshMiscCategories: a manual rule pinning a deposit merchant still wins', () => {
+  const txns = [
+    { 'תיאור': 'הפקדת מזומן בסניף', 'קטגוריה': 'משיכת מזומן', 'סכום': 1000 },
+  ]
+  const rules = buildRuleMap([{ merchant: 'הפקדת מזומן בסניף', category: 'משיכת מזומן', source: 'manual' }])
+  refreshMiscCategories(txns, rules)
+  assert.equal(txns[0]['קטגוריה'], 'משיכת מזומן')
+})

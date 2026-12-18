@@ -107,6 +107,14 @@ CHECK_WITHDRAWAL_KEYWORDS = [
     'המחאה', 'cheque', 'check withdrawal',
 ]
 
+# Deposit marker: הפקדת מזומן / הפקדת שיקים is money paid INTO the account,
+# the opposite direction of a withdrawal. A description carrying this marker
+# must never be claimed by the check-withdrawal override (a deposited cheque
+# is not a rent cheque), and the catalog maps the concrete deposit forms to
+# העברת כספים (see _CATEGORY_KEYWORDS) so the bare 'מזומן' keyword can't
+# drag a branch cash deposit into משיכת מזומן.
+DEPOSIT_MARKER = 'הפקד'
+
 # Keywords in transaction descriptions that indicate standing orders
 STANDING_ORDER_KEYWORDS = [
     'הוראת קבע', 'הו"ק', 'הוק', 'standing order', 'הוראות קבע',
@@ -271,7 +279,7 @@ _CATEGORY_KEYWORDS: dict[str, list[str]] = {
         'רכבת קלה', 'הרכבת הקלה', 'מטרונית', 'דן באב',
         'autotel', 'אוטוטל', 'car2go', 'sharenow', 'באבל דן',
         'אחוזת חוף', 'חניון', 'parking lot',
-        'שטיפת רכב', 'רחיצת', 'car wash', 'מכונאי', 'פנצ\'ר', 'גרר',
+        'שטיפת רכב', 'רחיצת', 'car wash', 'סופר וואש', 'super wash', 'שטיפה', 'מכונאי', 'פנצ\'ר', 'גרר',
         'מצבר', 'חלפים', 'מכון רישוי', 'בדיקת רכב', 'ליסינג',
         'leasing', 'אלבר', 'albar', 'קל אוטו', 'אוויס רנט',
         'אלדן רכב', 'ניו קופל', 'קרית הרכב', 'קריית הרכב', 'מרכז הרכב',
@@ -477,6 +485,9 @@ _CATEGORY_KEYWORDS: dict[str, list[str]] = {
     ],
     'העברת כספים': [
         'העברה', 'העברה ל', 'העברה מ', 'העברת כספים', 'העברה בנקאית',
+        # Deposits INTO the account (branch cash/cheque deposits) — money
+        # movement in, never withdrawals; the long forms outrank 'מזומן'.
+        'הפקדת מזומן', 'הפקדת שיק', 'הפקדת שיקים',
         'paypal', 'פייפאל',
         'paybox', 'פייבוקס', 'pepper', 'פפר',
         'western union', 'ווסטרן יוניון',
@@ -869,7 +880,7 @@ SUBCATEGORY_KEYWORDS: dict[str, dict[str, list[str]]] = {
     'הוצאות משתנות': {
         'טיפולים רכב': ['מוסך', 'garage', 'צמיג', 'פנצ', 'גרר', 'מצבר',
                           'חלפים', 'מכון רישוי', 'בדיקת רכב', 'שטיפת רכב',
-                          'רחיצת', 'car wash', 'מכונאי', 'ליסינג', 'leasing'],
+                          'רחיצת', 'car wash', 'סופר וואש', 'שטיפה', 'מכונאי', 'ליסינג', 'leasing'],
         'כבישי אגרה': ['כביש 6', 'כביש אגרה', 'רב-פס', 'רב פס', 'מנהרות',
                          'מנהרת', 'אגרה', 'חוצה ישראל', 'חוצה צפון'],
         'חניונים': ['חניון', 'חניה', 'חנייה', 'parking', 'פנגו', 'pango',
