@@ -6,9 +6,12 @@ export const JOINT = 'משותף'
 
 // Seeded from the salaries we've seen; fully overridable via OWNER_KEYWORDS.
 // Keyword match (case-insensitive substring) on the description.
+// Shelly's salary credit appears under both wordings: the bank wrote
+// 'ישראכרט מש משכורת' through Aug 2026 and switched to 'ישראכרט שכ משכורת'
+// from Oct 2026 — keep both, or her newer salaries fall through to משותף.
 export const DEFAULT_OWNER_KEYWORDS = {
   'מור': ['מור', 'mor', 'בנק פועלים משכורת'],
-  'שלי': ['שלי', 'shelly', 'ישראכרט מש משכורת'],
+  'שלי': ['שלי', 'shelly', 'ישראכרט מש משכורת', 'ישראכרט שכ משכורת'],
 }
 
 /**

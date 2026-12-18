@@ -78,12 +78,16 @@ def statement_view(df):
 
     Keep unknowns in an explicitly unattributed cycle. Report missing dates
     and unsupported amounts instead of inventing a billing date or currency.
-    A card suffix never identifies or splits a group; it is only exposed as
-    a display label (last_four) for an unidentified cycle when every row in
-    that cycle carries the same suffix. A row without one may belong to a
-    different card, so it vetoes the label (and the multi-card warning in
-    the UI stays). For a cycle identified by a stable ID, any row's suffix
-    labels that proven card.
+    A card suffix never identifies a group (the card stays None), but an
+    unidentified cycle splits by the rows' normalized suffix: a cycle that
+    mixes two real cards becomes one group per card instead of a single
+    group neither card can label. Within each resulting group the labeling
+    rule is unchanged — the suffix is exposed as a display label (last_four)
+    only when every row in the group carries the same one, and the group of
+    suffix-less rows stays unlabeled: a row without a suffix may belong to
+    a different card, so it never borrows another group's label (and the
+    multi-card warning in the UI stays). For a cycle identified by a stable
+    ID, any row's suffix labels that proven card.
     """
     expenses = spending_rows(drop_neutral_financing(df))
     counted = set(expenses.index)
@@ -134,11 +138,17 @@ def statement_view(df):
             bare = re.fullmatch(r'[*•\s-]*(\d{4})', source)
             if bare:
                 suffix = bare.group(1)
+        # Grouping: an identified cycle is separated by its stable ID alone.
+        # An unidentified cycle has no identity to separate real cards that
+        # share owner/provider/billing day, so it also splits by the row's
+        # normalized suffix — suffix-less rows group under '' and stay
+        # unlabeled via the veto below, exactly as the old single group did.
+        group = (owner, provider, number, day, '' if identified else last)
         if suffix:
-            display_suffixes[(owner, provider, number, day)].add(suffix)
+            display_suffixes[group].add(suffix)
         elif number is None:
-            display_missing.add((owner, provider, number, day))
-        cycle = cycles.setdefault((owner, provider, number, day), {
+            display_missing.add(group)
+        cycle = cycles.setdefault(group, {
             'owner': owner, 'issuer': ISSUERS.get(provider, 'מקור לא מזוהה'),
             'card': number, 'billing_date': day, 'charges_cents': 0, 'credits_cents': 0,
             'spending_cents': 0, 'rows': [],
