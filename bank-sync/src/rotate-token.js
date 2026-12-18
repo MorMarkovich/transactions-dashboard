@@ -7,6 +7,7 @@
 // Run: `npm run token:rotate`. Afterwards paste the new token into the
 // dashboard, and restart `npm run serve` if it is running — the server reads
 // the token once at startup, so it keeps expecting the old one until then.
+import { pathToFileURL } from 'node:url'
 import crypto from 'node:crypto'
 import { runSafeEntry } from './safe-errors.js'
 
@@ -26,7 +27,7 @@ export async function rotateSyncToken({ getSecret, setSecret, tokenKey }) {
   return { token, replaced: Boolean(previous) }
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   await runSafeEntry(async () => {
     const { withLocalSyncLock } = await import('./local-sync-lock.js')
     const { getSecret, setSecret, SYNC_TOKEN_KEY } = await import('./secrets.js')

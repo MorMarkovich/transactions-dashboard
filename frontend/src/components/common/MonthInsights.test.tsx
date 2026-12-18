@@ -26,9 +26,13 @@ it('accounts for the remaining categories to the agora and reverses the comparis
   expect(screen.getByText('יתר השינוי')).toHaveTextContent(/\+.*0\.03/)
 })
 
-it('suppresses comparisons for partial or unfinished periods', () => {
+it('suppresses comparisons for unfinished periods but not for partial ones', () => {
   const {container,rerender} = render(<MonthDifference data={{...data,partial_months:[months[0]]}} basis="transaction"/>)
-  expect(container).toBeEmptyDOMElement()
+  // A partial month is selectable with its recorded total, marked †, and the
+  // caveat note appears while it is one of the compared months.
+  expect(container).not.toBeEmptyDOMElement()
+  expect(screen.getAllByRole('option').some(o => o.textContent?.includes('†'))).toBe(true)
+  expect(container.textContent).toContain('פירוט אשראי חלקי')
   rerender(<MonthDifference data={{...data,months:['11/2023','01/2100']}} basis="transaction"/>)
   expect(container).toBeEmptyDOMElement()
 })
@@ -58,7 +62,14 @@ it('only compares complete periods and preserves missing values instead of rende
 })
 
 it('keeps the two complete months comparable alongside a third partial month', () => {
-  const {container}=render(<MonthDifference basis="billing" data={{...data,months:[...months,'01/2024'],partial_months:['01/2024']}}/>)
+  const withPartial = {...data,months:[...months,'01/2024'],
+    month_totals:{...data.month_totals,'01/2024':10},partial_months:['01/2024']}
+  const {container}=render(<MonthDifference basis="billing" data={withPartial}/>)
+  // The partial month is offered (marked †) but the defaults stay the two
+  // complete months, so the headline delta is unchanged.
   expect(container.querySelector('strong')).toHaveTextContent(/-.*0\.15/)
-  expect(screen.getAllByRole('option')).toHaveLength(4)
+  const options = screen.getAllByRole('option')
+  expect(options).toHaveLength(6)
+  expect(options.filter(o => o.textContent?.includes('†'))).toHaveLength(2)
+  expect(container.textContent).not.toContain('פירוט אשראי חלקי')
 })

@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { canonicalTxnDate, txnKey, mergeSnapshots } from '../src/normalize.js'
+import { canonicalTxnDate, txnKey, mergeSnapshots, normalizeTxn } from '../src/normalize.js'
+import { applyIncomeMonthShift } from '../src/income.js'
 
 const salary = (date, extra = {}) => ({
   'תאריך': date,
@@ -125,4 +126,71 @@ test('rows differing only in card suffix or billing cycle both survive', () => {
     [],
   )
   assert.equal(byCycle.merged.length, 2)
+})
+
+test('normalizeTxn stamps the card last-four from the raw accountNumber', () => {
+  const raw = { date: '2026-12-05T00:00:00', processedDate: '2026-12-10T00:00:00',
+    chargedAmount: -42, description: 'חנות', accountNumber: '123456782478' }
+  const t = normalizeTxn(raw, 'isracard', new Map())
+  assert.equal(t['ארבע ספרות אחרונות'], '2478')
+  // The full number is never stored on the row.
+  assert.equal(t['_card_source_id'], undefined)
+  assert.ok(!JSON.stringify(t).includes('12345678'))
+})
+
+test('normalizeTxn suffix: masked/short numbers, bank rows and missing numbers', () => {
+  const base = { date: '2026-12-05T00:00:00', chargedAmount: -42, description: 'חנות' }
+  const masked = normalizeTxn({ ...base, accountNumber: '****9688' }, 'isracard', new Map())
+  assert.equal(masked['ארבע ספרות אחרונות'], '9688')
+  const short = normalizeTxn({ ...base, accountNumber: '123' }, 'isracard', new Map())
+  assert.equal(short['ארבע ספרות אחרונות'], undefined)
+  const none = normalizeTxn(base, 'isracard', new Map())
+  assert.equal(none['ארבע ספרות אחרונות'], undefined)
+  // A bank account number is not a card suffix — bank rows are never stamped.
+  const bank = normalizeTxn({ ...base, accountNumber: '123456789' }, 'discount', new Map())
+  assert.equal(bank['ארבע ספרות אחרונות'], undefined)
+})
+
+test('income-shifted card credit re-syncs onto its stored row, not a duplicate', () => {
+  // A positive card credit with no salary keyword: only SALARY_MIN opts it
+  // into the income shift. After the first sync its stored billing date is
+  // the synthetic 1st of the attributed month; the fresh scrape carries the
+  // real billing date. The two must still merge into one row.
+  const base = {
+    'תאריך': '2026-12-28', 'סכום': 5000, 'תיאור': 'העברה נכנסת',
+    '_provider': 'isracard', '_source_file': 'ישראכרט (מור)', '_owner': 'מור',
+    '_is_bank_row': false, 'ארבע ספרות אחרונות': '2478',
+  }
+  const stored = { ...base, 'תאריך_חיוב': '2027-01-01', 'חודש_חיוב': '01/2027',
+    'חודש': '01/2027', '_income_shifted': true }
+  const fresh = { ...base, 'תאריך_חיוב': '2026-12-31', 'חודש_חיוב': '12/2026', 'חודש': '12/2026' }
+  const { merged, added } = mergeSnapshots([stored], [fresh])
+  assert.equal(added, 0)
+  assert.equal(merged.length, 1)
+  // runSync shifts after merging; the surviving row stays single and shifted.
+  applyIncomeMonthShift(merged, { direction: 'next', salaryMin: 1000 })
+  assert.equal(merged.length, 1)
+  assert.equal(merged[0]['_income_shifted'], true)
+  assert.equal(merged[0]['תאריך_חיוב'], '2027-01-01')
+})
+
+test('unshifted card credits in different billing cycles both survive', () => {
+  const credit = (bill) => ({
+    'תאריך': '2026-12-28', 'סכום': 5000, 'תיאור': 'העברה נכנסת',
+    '_provider': 'isracard', '_source_file': 'ישראכרט (מור)', '_is_bank_row': false,
+    'תאריך_חיוב': bill,
+  })
+  const { merged, added } = mergeSnapshots([credit('2026-12-31')], [credit('2027-01-31')])
+  assert.equal(merged.length, 2)
+  assert.equal(added, 1)
+})
+
+test('mergeSnapshots backfills the suffix onto a stored row that lacks it', () => {
+  const stored = { 'תאריך': '2026-11-24', 'סכום': -1800, 'תיאור': 'חיוב',
+    '_provider': 'isracard', '_source_file': 'ישראכרט (מור)' }
+  const fresh = { ...stored, 'ארבע ספרות אחרונות': '2478' }
+  const { merged, added } = mergeSnapshots([stored], [fresh])
+  assert.equal(added, 0)
+  assert.equal(merged.length, 1)
+  assert.equal(merged[0]['ארבע ספרות אחרונות'], '2478')
 })

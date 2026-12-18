@@ -59,13 +59,31 @@ def spending_breakdown(active, expenses):
             'possible_salary_repeats': len(possible_salary_repeats(active))}
 
 
+def _card_suffix(value):
+    """Normalize a stored card suffix to its 4 digits, or '' when unusable.
+
+    Stored values are inconsistent: bare digits ('2478'), a JSON number
+    (2478 — which pandas widens to 2478.0 once any row in the column is
+    missing), or a masked string ('****2478'). Anything else is not a suffix.
+    """
+    text = _text(value)
+    if re.fullmatch(r'\d+\.0+', text):
+        text = text.split('.')[0]
+    match = re.fullmatch(r'[*•\s-]*(\d{4})', text)
+    return match.group(1) if match else ''
+
+
 def statement_view(df):
     """Only a stable ID within owner and provider identifies a card.
 
     Keep unknowns in an explicitly unattributed cycle. Report missing dates
     and unsupported amounts instead of inventing a billing date or currency.
     A card suffix never identifies or splits a group; it is only exposed as
-    a display label (last_four) when every row of the group agrees on it.
+    a display label (last_four) for an unidentified cycle when every row in
+    that cycle carries the same suffix. A row without one may belong to a
+    different card, so it vetoes the label (and the multi-card warning in
+    the UI stays). For a cycle identified by a stable ID, any row's suffix
+    labels that proven card.
     """
     expenses = spending_rows(drop_neutral_financing(df))
     counted = set(expenses.index)
@@ -73,6 +91,7 @@ def statement_view(df):
     numbers = {}
     suffixes = defaultdict(set)
     display_suffixes = defaultdict(set)
+    display_missing = set()
     skipped = pending = 0
     for index, row in _statement_rows(df):
         provider = _issuer_code(row.get('_provider'))
@@ -100,21 +119,25 @@ def statement_view(df):
         # Identity never leaves the session. A label is only for this response.
         key = (owner, provider, source) if identified else None
         number = numbers.setdefault(key, len(numbers) + 1) if identified else None
-        last = _text(row.get('ארבע ספרות אחרונות'))
-        if identified and re.fullmatch(r'\d{4}', last):
+        last = _card_suffix(row.get('ארבע ספרות אחרונות'))
+        if identified and last:
             suffixes[number].add(last)
         day = pd.Timestamp(billed).date().isoformat()
         # Display-only suffix for this cycle: the rows' suffix column, or a
         # bare-suffix source ID (a suffix alone is not a stable identity, so
         # such rows stay unidentified above — but the digits can still label
-        # the group when they are unanimous).
-        suffix = last if re.fullmatch(r'\d{4}', last) else ''
+        # the group when every row carries the same ones). A row with no
+        # suffix at all vetoes the label for an unidentified cycle: its
+        # amount is in the cycle total, and it may be another card's.
+        suffix = last
         if not suffix:
             bare = re.fullmatch(r'[*•\s-]*(\d{4})', source)
             if bare:
                 suffix = bare.group(1)
         if suffix:
             display_suffixes[(owner, provider, number, day)].add(suffix)
+        elif number is None:
+            display_missing.add((owner, provider, number, day))
         cycle = cycles.setdefault((owner, provider, number, day), {
             'owner': owner, 'issuer': ISSUERS.get(provider, 'מקור לא מזוהה'),
             'card': number, 'billing_date': day, 'charges_cents': 0, 'credits_cents': 0,
@@ -132,7 +155,8 @@ def statement_view(df):
         })
     for key, cycle in cycles.items():
         digits = suffixes[cycle['card']] | display_suffixes[key]
-        cycle['last_four'] = next(iter(digits)) if len(digits) == 1 else None
+        cycle['last_four'] = (next(iter(digits))
+                              if len(digits) == 1 and key not in display_missing else None)
         cycle['rows'].sort(key=lambda item: item['day'], reverse=True)
     return {'skipped': skipped, 'pending': pending,
             'cycles': sorted(cycles.values(), key=lambda entry: entry['billing_date'], reverse=True)}

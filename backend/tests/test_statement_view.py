@@ -66,6 +66,70 @@ def test_unidentified_cycle_suffix_label_requires_unanimous_suffix():
             _remove_session(sid)
 
 
+def test_cycle_suffix_label_survives_real_stored_formats_and_missing_rows():
+    # Real stored rows are inconsistent: bank-sync stamps the suffix as a
+    # string of digits, legacy rows may carry a JSON number (which pandas
+    # widens to a float — 2478.0 — as soon as any row in the column is
+    # missing) or a masked string, and many rows carry no suffix at all.
+    # An unidentified cycle is labeled only when every row carries the same
+    # suffix: a missing row may be another card's, so it vetoes the label,
+    # and conflicting suffixes stay unlabeled too.
+    numeric = row(-10, 'Numeric suffix', **{'ארבע ספרות אחרונות': 2478})
+    numeric_two = row(-20, 'Numeric suffix two', **{'ארבע ספרות אחרונות': '2478'})
+    missing = row(-25, 'No suffix stored', _owner='D')
+    del missing['ארבע ספרות אחרונות']
+    partial = row(-15, 'Partial suffix', _owner='E', **{'ארבע ספרות אחרונות': '2478'})
+    partial_missing = row(-5, 'Partial missing', _owner='E')
+    del partial_missing['ארבע ספרות אחרונות']
+    masked = row(-30, 'Masked suffix', _owner='B', **{'ארבע ספרות אחרונות': '****9688'})
+    conflict_a = row(-40, 'Conflict A', _owner='C', **{'ארבע ספרות אחרונות': 2478})
+    conflict_b = row(-50, 'Conflict B', _owner='C', **{'ארבע ספרות אחרונות': '1111'})
+    rows = [numeric, numeric_two, missing, partial, partial_missing,
+            masked, conflict_a, conflict_b]
+    with TestClient(app) as c:
+        sid = c.post('/api/restore-session', json={'transactions': rows}).json()['session_id']
+        try:
+            result = c.get('/api/card-statements', params={'sessionId': sid}).json()
+            by_owner = {cycle['owner']: cycle for cycle in result['cycles']}
+            assert by_owner['A']['last_four'] == '2478'
+            assert by_owner['A']['charges_cents'] == 3000
+            assert by_owner['B']['last_four'] == '9688'
+            assert by_owner['C']['last_four'] is None
+            assert by_owner['D']['last_four'] is None
+            # One suffixed row + one without: the total may mix cards, so
+            # no label even though the known rows agree.
+            assert by_owner['E']['last_four'] is None
+            assert by_owner['E']['charges_cents'] == 2000
+        finally:
+            _remove_session(sid)
+
+
+def test_cycle_suffix_label_survives_float_widened_suffix_column():
+    # When every stored suffix is a JSON number or absent, pandas widens
+    # the column to float: 2478 arrives as 2478.0 and must still label.
+    def bare(amount, merchant, **extra):
+        r = row(amount, merchant, **extra)
+        if 'ארבע ספרות אחרונות' not in extra:
+            del r['ארבע ספרות אחרונות']
+        return r
+    rows = [bare(-10, 'A one', **{'ארבע ספרות אחרונות': 2478}),
+            bare(-20, 'A two', **{'ארבע ספרות אחרונות': 2478}),
+            bare(-30, 'B one', _owner='B', **{'ארבע ספרות אחרונות': 9688}),
+            bare(-40, 'B two', _owner='B', **{'ארבע ספרות אחרונות': 9688}),
+            # A suffix-less row elsewhere is what widens the column to float.
+            bare(-50, 'C no suffix', _owner='C')]
+    with TestClient(app) as c:
+        sid = c.post('/api/restore-session', json={'transactions': rows}).json()['session_id']
+        try:
+            result = c.get('/api/card-statements', params={'sessionId': sid}).json()
+            by_owner = {cycle['owner']: cycle for cycle in result['cycles']}
+            assert by_owner['A']['last_four'] == '2478'
+            assert by_owner['B']['last_four'] == '9688'
+            assert by_owner['C']['last_four'] is None
+        finally:
+            _remove_session(sid)
+
+
 def test_suspected_bank_repeats_warn_without_removing_amounts():
     rows = [row(amount, name, _provider='discount', _is_bank_row=True, תאריך_חיוב=date)
             for amount, name in [(2200, 'העברת שכר'), (-920, 'Rent')]
@@ -177,7 +241,7 @@ def test_shifted_salary_with_missing_billing_date_keeps_both_month_views_in_agre
             _remove_session(sid)
 
 
-def test_one_partial_cycle_does_not_erase_unaffected_periods_or_bridge_the_gap():
+def test_partial_cycle_stays_in_comparison_with_recorded_totals_and_flag():
     rows = [row(-n, f'Shop {n}', תאריך_חיוב=f'2026-0{n}-03') for n in (6, 7, 8)]
     rows += [row(-8, 'ישראכרט חיוב', _is_bank_row=True, _provider='discount', תאריך='2026-07-03')]
     with TestClient(app) as client:
@@ -185,10 +249,13 @@ def test_one_partial_cycle_does_not_erase_unaffected_periods_or_bridge_the_gap()
         try:
             params = dict(sessionId=sid, date_type='billing')
             result = client.get('/api/charts/v2/category-monthly-comparison', params=params).json()
+            # The partial month is flagged, not erased: its recorded total is
+            # compared like any other month (the UI marks it with a caveat).
             assert result['partial_months'] == ['07/2026']
-            assert result['month_totals'] == {'06/2026': 6, '08/2026': 8}
-            assert result['grand_total'] == 14
-            assert result['categories'][0]['months']['08/2026']['delta_abs'] == 0
+            assert result['month_totals'] == {'06/2026': 6, '07/2026': 7, '08/2026': 8}
+            assert result['grand_total'] == 21
+            assert result['categories'][0]['months']['07/2026']['amount'] == 7
+            assert result['categories'][0]['months']['08/2026']['delta_abs'] == 1
             series = client.get('/api/charts/v2/industry-monthly', params=params).json()
             assert series['months'] == ['06/2026', '08/2026']
         finally:

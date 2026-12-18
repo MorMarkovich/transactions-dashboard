@@ -90,7 +90,15 @@ return async function scrapeProviderDetailed(provider, credentials, { monthsBack
   const txns = []
   const accounts = []
   for (const account of result.accounts || []) {
-    for (const t of account.txns || []) txns.push(t)
+    for (const t of account.txns || []) {
+      // Keep the owning account's number on each raw txn: flattening used to
+      // discard the association, and normalizeTxn derives the card's
+      // last-four label from it (balance.js likewise reads a txn's own
+      // accountNumber). A txn that already carries one keeps it.
+      txns.push(t && account.accountNumber != null && t.accountNumber == null
+        ? { ...t, accountNumber: account.accountNumber }
+        : t)
+    }
     // Bank scrapers report the account's current balance (יתרת עו"ש) next to
     // its transactions; card scrapers leave it undefined. Keep it (with the
     // account number, for matching) so the sync can stamp it onto the rows —

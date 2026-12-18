@@ -11,17 +11,21 @@ const change = (value: number) => <bdi dir="ltr" className={value > 0 ? 'higher-
 
 export function MonthDifference({ data, basis }: { data: CategoryMonthlyComparisonData; basis: string }) {
   const [pair, setPair] = useState<string[]>([])
+  const partial = data.partial_months ?? []
   // Same month list the rest of the comparison page offers: every month with
   // a recorded total, up to and including the current month. Partial months
-  // stay out (their totals are incomplete) and future months (e.g. a billing
-  // cycle dated next month) are not selectable at all.
+  // (statement detail not fully matched yet) stay selectable with their
+  // recorded totals and are marked †; future months (e.g. a billing cycle
+  // dated next month) are not selectable at all.
   const selectable = data.months.filter(month =>
-    !isFutureMonth(month) && !data.partial_months?.includes(month) && Number.isFinite(data.month_totals[month]))
+    !isFutureMonth(month) && Number.isFinite(data.month_totals[month]))
   if (selectable.length < 2) return null
-  // Defaults prefer the last two finished months; the current (open) month is
-  // selectable but never the silent default.
+  // Defaults prefer the last two finished months; the current (open) month
+  // is selectable but never the silent default, and a partial month is not
+  // the default either while two complete finished months exist.
   const complete = selectable.filter(month => !isOpenMonth(month))
-  const defaults = complete.length >= 2 ? complete : selectable
+  const solid = complete.filter(month => !partial.includes(month))
+  const defaults = solid.length >= 2 ? solid : complete.length >= 2 ? complete : selectable
   const a = selectable.includes(pair[0]) ? pair[0] : defaults[defaults.length - 2]
   const b = selectable.includes(pair[1]) && pair[1] !== a ? pair[1]
     : (defaults.filter(m => m !== a).at(-1) ?? selectable.filter(m => m !== a).at(-1)!)
@@ -35,7 +39,7 @@ export function MonthDifference({ data, basis }: { data: CategoryMonthlyComparis
   function picker(month: string, other: string, first: boolean) {
     return <label>{first ? 'חודש בסיס' : 'חודש להשוואה'}
       <select value={month} onChange={e => setPair(first ? [e.target.value, b] : [a, e.target.value])}>
-        {selectable.map(m => <option key={m} disabled={m === other} value={m}>{formatMonthLabel(m)}</option>)}
+        {selectable.map(m => <option key={m} disabled={m === other} value={m}>{formatMonthLabel(m)}{partial.includes(m) ? ' †' : ''}</option>)}
       </select>
       {money(cents(data.month_totals[month]))}
     </label>
@@ -49,7 +53,8 @@ export function MonthDifference({ data, basis }: { data: CategoryMonthlyComparis
         {picker(b, a, false)}
       </div>
       <small>לפי תאריך {basis === 'billing' ? 'חיוב' : 'עסקה'} · לפי התנועות שנקלטו.
-        {(isOpenMonth(a) || isOpenMonth(b)) && ' אחד החודשים עדיין פתוח, והסכומים בו עשויים להשתנות.'}</small>
+        {(isOpenMonth(a) || isOpenMonth(b)) && ' אחד החודשים עדיין פתוח, והסכומים בו עשויים להשתנות.'}
+        {(partial.includes(a) || partial.includes(b)) && ' חודש המסומן † הוא עם פירוט אשראי חלקי; הסכומים בו הם כפי שנקלטו.'}</small>
     </div>
     <div className="plan-output" aria-live="polite">
       <span>השינוי הכולל</span>
