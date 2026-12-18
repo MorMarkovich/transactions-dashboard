@@ -14,11 +14,15 @@
 //
 // Every row of a bank account scraped in a run is stamped with that run's
 // balance. mergeSnapshots treats the pair as newest-wins for same-source
-// matches, so the freshest observation lands on the newest rows while rows
-// that fall out of the scrape window keep their older stamp — the distinct
-// (as_of → balance) pairs across the account's rows ARE the balance history,
-// no extra table needed. Snapshots written before this feature simply have
-// no stamps: balance absent, continuity check skips.
+// matches, but a displaced observation is demoted to the row's previous pair
+// (_previous_account_balance + _previous_balance_as_of) instead of being
+// lost: a re-scrape inside the same scrape window would otherwise overwrite
+// the only copy of the previous observation on every overlapping row, and
+// continuity could never be verified until the window slid. The distinct
+// (as_of → balance) pairs across the account's rows — current and previous
+// pairs alike — ARE the balance history, no extra table needed. Snapshots
+// written before this feature simply have no stamps: balance absent,
+// continuity check skips.
 import { canonicalTxnDate } from './normalize.js'
 
 export const BALANCE_TOLERANCE = 0.05
@@ -61,12 +65,20 @@ export function balanceObservations(txns) {
   const bySource = new Map()
   for (const t of txns || []) {
     if (!t || t['_is_bank_row'] !== true) continue
-    const balance = t['_account_balance']
-    const asOf = t['_balance_as_of']
-    if (!finite(balance) || typeof asOf !== 'string' || !asOf) continue
     const source = t['_source_file'] || '(untagged)'
-    if (!bySource.has(source)) bySource.set(source, new Map())
-    bySource.get(source).set(asOf, balance)
+    // The previous pair is the observation the current pair displaced on
+    // this row (see mergeSnapshots); it is the same account's history, so it
+    // counts as an observation of this source. It is read first so the
+    // current pair wins if the two ever share an as-of timestamp.
+    const pairs = [
+      [t['_previous_account_balance'], t['_previous_balance_as_of']],
+      [t['_account_balance'], t['_balance_as_of']],
+    ]
+    for (const [balance, asOf] of pairs) {
+      if (!finite(balance) || typeof asOf !== 'string' || !asOf) continue
+      if (!bySource.has(source)) bySource.set(source, new Map())
+      bySource.get(source).set(asOf, balance)
+    }
   }
   const out = new Map()
   for (const [source, byAsOf] of bySource) {

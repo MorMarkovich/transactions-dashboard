@@ -147,6 +147,55 @@ test('mergeSnapshots: a re-scrape moves the stored row to the newer balance', ()
   assert.equal(merged[0]['_balance_as_of'], T2)
 })
 
+test('balanceObservations: a row’s previous pair counts as an observation', () => {
+  const txns = [stamped('2026-12-05', -100, 900, T2, {
+    '_previous_account_balance': 1000, '_previous_balance_as_of': T1,
+  })]
+  assert.deepEqual(balanceObservations(txns).get(SRC), [
+    { asOf: T1, balance: 1000 },
+    { asOf: T2, balance: 900 },
+  ])
+})
+
+test('mergeSnapshots: consecutive syncs in one window keep the last two observations', () => {
+  const A = '2026-12-03T10:00:00.000Z'
+  const B = '2026-12-06T10:00:00.000Z'
+  const C = '2026-12-09T10:00:00.000Z'
+  const SRC2 = 'בנק דיסקונט (שלי)'
+  const at = (date, amount, balance, asOf, source = SRC) => ({
+    'תאריך': date, 'סכום': amount, 'תיאור': 'תנועה',
+    '_provider': 'discount', '_source_file': source, '_owner': 'מור', '_is_bank_row': true,
+    '_account_balance': balance, '_balance_as_of': asOf,
+  })
+  // Sync 1: balance 1000 as of Dec 3 (plus a second account, balance 500).
+  const sync1 = [at('2026-12-01', -50, 1000, A), at('2026-12-05', -100, 1000, A),
+    at('2026-12-02', -20, 500, A, SRC2)]
+  // Sync 2, three days later, same scrape window: the same rows re-scraped
+  // with balance 900 (450 on the other account). The Dec-3 observation must
+  // survive as each row's previous pair, not be overwritten.
+  const sync2 = mergeSnapshots(sync1, [at('2026-12-01', -50, 900, B), at('2026-12-05', -100, 900, B),
+    at('2026-12-02', -20, 450, B, SRC2)]).merged
+  assert.deepEqual(balanceObservations(sync2).get(SRC), [
+    { asOf: A, balance: 1000 }, { asOf: B, balance: 900 },
+  ])
+  assert.deepEqual(balanceObservations(sync2).get(SRC2), [
+    { asOf: A, balance: 500 }, { asOf: B, balance: 450 },
+  ])
+  const r = checkBalanceContinuity(sync2, SRC, balanceObservations(sync2).get(SRC))
+  assert.equal(r.status, 'ok') // 1000 + (−100 on Dec 5) = 900
+  assert.equal(r.count, 1)
+  // Sync 3: balance 950 as of Dec 9, with one new row in between. History
+  // rolls forward — the pair is now (900 → 950); the oldest stamp is gone.
+  const sync3 = mergeSnapshots(sync2, [at('2026-12-01', -50, 950, C), at('2026-12-05', -100, 950, C),
+    at('2026-12-08', 50, 950, C), at('2026-12-02', -20, 450, B, SRC2)]).merged
+  assert.deepEqual(balanceObservations(sync3).get(SRC), [
+    { asOf: B, balance: 900 }, { asOf: C, balance: 950 },
+  ])
+  const r3 = checkBalanceContinuity(sync3, SRC, balanceObservations(sync3).get(SRC))
+  assert.equal(r3.status, 'ok') // 900 + (+50 on Dec 8) = 950
+  assert.deepEqual(latestBalances(sync3).get(SRC), { asOf: C, balance: 950 })
+})
+
 test('mergeSnapshots: an older balance stamp never downgrades a newer one', () => {
   const stored = storedRow({ '_account_balance': 900, '_balance_as_of': T2 })
   const fresh = storedRow({ '_account_balance': 1000, '_balance_as_of': T1 })
@@ -202,6 +251,10 @@ test('adapter captures per-account balances and still flattens transactions', as
   const { transactions, accounts } = await adapter('discount', {}, {})
   assert.equal(transactions.length, 2)
   assert.deepEqual(accounts, [{ accountNumber: '98765', balance: 4321.5 }])
+  // Flattening keeps the owning account's number on each raw txn (card rows
+  // derive their last-four label from it in normalizeTxn).
+  assert.equal(transactions[0].accountNumber, '98765')
+  assert.equal(transactions[1].accountNumber, '2468')
 })
 
 test('pending-runtime plain path carries accounts and keeps pending off', async () => {

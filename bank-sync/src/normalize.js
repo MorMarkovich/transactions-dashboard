@@ -95,6 +95,16 @@ export function normalizeTxn(raw, account, ruleMap, ownerKeywords) {
     txn._bank_memo = bankMemo
   }
 
+  // Card suffix — card accounts only. The scraper reports the card number
+  // per ACCOUNT (Isracard's cardNumber) and scrape.js tags each raw txn
+  // with it. Only the last four digits are stored: they are the display
+  // label the dashboard's statement view groups by (last_four), and the
+  // full number never belongs in the snapshot.
+  if (!bankRow && raw.accountNumber != null) {
+    const digits = String(raw.accountNumber).replace(/\D/g, '')
+    if (digits.length >= 4) txn['ארבע ספרות אחרונות'] = digits.slice(-4)
+  }
+
   // Billing date — credit cards only.
   if (!bankRow && raw.processedDate) {
     const pd = new Date(raw.processedDate)
@@ -131,12 +141,24 @@ export function txnKey(t) {
 const SOURCE_FIELDS = ['_provider', '_source_file', '_owner', '_is_bank_row',
   '_card_source_id', 'ארבע ספרות אחרונות', '_source_transaction_id']
 const isMissing = (v) => v === undefined || v === null || v === ''
+// An income-shifted card credit's stored billing date is synthetic —
+// applyIncomeMonthShift rewrote it to the 1st of the attributed month —
+// while a fresh scrape of the same transaction carries its real billing
+// date. Comparing the two cycles literally makes the re-scrape look like a
+// new row and duplicates it (this bites exactly the rows SALARY_MIN opts
+// into shifting: positive card credits with no salary keyword). The
+// synthetic date carries no identity, so it must not veto the match.
+function hasSyntheticShiftCycle(t) {
+  return t['_income_shifted'] === true && t['_is_bank_row'] !== true
+    && Number(t['סכום']) > 0
+}
 function sameSource(a, b) {
   if (!SOURCE_FIELDS.every((f) => isMissing(a[f]) || isMissing(b[f]) || a[f] === b[f])) return false
   const cycleA = a['תאריך_חיוב']
   const cycleB = b['תאריך_חיוב']
   return isMissing(cycleA) || isMissing(cycleB)
     || canonicalTxnDate(cycleA) === canonicalTxnDate(cycleB)
+    || hasSyntheticShiftCycle(a) || hasSyntheticShiftCycle(b)
 }
 
 // "ישראכרט (joint)" is a legacy label: the configured accounts are the two
@@ -161,7 +183,53 @@ function isPersonalIsracard(t) {
 // never update the balance. Newest as_of wins; an older stamp never
 // downgrades a newer one. Callers only backfill between same-source rows
 // (or pass the pair in `exclude` for cross-source backfills).
-const BALANCE_FIELDS = ['_account_balance', '_balance_as_of']
+//
+// The observation the winner displaces is not discarded: it is demoted to
+// the row's previous pair (_previous_account_balance/_previous_balance_as_of).
+// Without that, a second sync inside the same scrape window overwrites the
+// previous observation on every overlapping row and check.js's continuity
+// test never sees two observations until the window slides months later.
+const BALANCE_FIELDS = ['_account_balance', '_balance_as_of',
+  '_previous_account_balance', '_previous_balance_as_of']
+const balancePair = (row, balanceField, asOfField) => {
+  const balance = row[balanceField]
+  const asOf = row[asOfField]
+  return typeof balance === 'number' && Number.isFinite(balance)
+    && typeof asOf === 'string' && asOf ? { balance, asOf } : null
+}
+function mergeBalanceFields(target, source) {
+  const targetCurrent = balancePair(target, '_account_balance', '_balance_as_of')
+  const sourceCurrent = balancePair(source, '_account_balance', '_balance_as_of')
+  // Newest current observation wins; on a tie the incoming row wins, as
+  // before. A row carrying only a previous pair never promotes it.
+  const current = sourceCurrent && (!targetCurrent || sourceCurrent.asOf >= targetCurrent.asOf)
+    ? sourceCurrent : targetCurrent
+  if (!current) return false
+  const history = [targetCurrent, sourceCurrent,
+    balancePair(target, '_previous_account_balance', '_previous_balance_as_of'),
+    balancePair(source, '_previous_account_balance', '_previous_balance_as_of')]
+    .filter((pair) => pair && pair.asOf < current.asOf)
+    .sort((a, b) => (a.asOf < b.asOf ? 1 : a.asOf > b.asOf ? -1 : 0))
+  const previous = history[0] || null
+  let changed = false
+  const write = (balanceField, asOfField, pair) => {
+    const balance = pair ? pair.balance : undefined
+    const asOf = pair ? pair.asOf : undefined
+    if (target[balanceField] !== balance || target[asOfField] !== asOf) {
+      if (pair) {
+        target[balanceField] = balance
+        target[asOfField] = asOf
+      } else {
+        delete target[balanceField]
+        delete target[asOfField]
+      }
+      changed = true
+    }
+  }
+  write('_account_balance', '_balance_as_of', current)
+  write('_previous_account_balance', '_previous_balance_as_of', previous)
+  return changed
+}
 function backfillMissing(target, source, exclude = []) {
   let changed = false
   for (const [field, val] of Object.entries(source)) {
@@ -173,20 +241,8 @@ function backfillMissing(target, source, exclude = []) {
       changed = true
     }
   }
-  if (!exclude.includes('_account_balance')) {
-    const sBal = source['_account_balance']
-    const sAsOf = source['_balance_as_of']
-    if (typeof sBal === 'number' && Number.isFinite(sBal)
-        && typeof sAsOf === 'string' && sAsOf
-        && (typeof target['_account_balance'] !== 'number'
-          || typeof target['_balance_as_of'] !== 'string'
-          || sAsOf >= target['_balance_as_of'])) {
-      if (target['_account_balance'] !== sBal || target['_balance_as_of'] !== sAsOf) {
-        target['_account_balance'] = sBal
-        target['_balance_as_of'] = sAsOf
-        changed = true
-      }
-    }
+  if (!exclude.includes('_account_balance') && mergeBalanceFields(target, source)) {
+    changed = true
   }
   return changed
 }

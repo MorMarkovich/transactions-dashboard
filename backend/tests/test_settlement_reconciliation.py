@@ -141,7 +141,10 @@ def test_partial_chart_ledger_and_export_keep_the_same_spending_caveat():
             series = c.get('/api/charts/v2/monthly', params={**params, 'include_income': True}).json()
             assert series['months'] == [{'month': '05/2026', 'amount': 80.0, 'income': 0, 'spending_partial': True}]
             comparison = c.get('/api/charts/v2/category-monthly-comparison', params=params).json()
-            assert comparison['partial_months'] == ['05/2026'] and not comparison['months']
+            # The comparison keeps the partial month with its recorded total
+            # and flags it; the ledger/export caveat below is unchanged.
+            assert comparison['partial_months'] == ['05/2026']
+            assert comparison['months'] == ['05/2026'] and comparison['month_totals'] == {'05/2026': 80.0}
             params['month'] = '05/2026'
             ledger = c.get('/api/transactions', params=params).json()
             assert ledger['spending_partial'] and ledger['total_expenses'] == 80
@@ -376,6 +379,106 @@ def test_one_advance_debit_cannot_close_two_cycles():
             assert {t['_settlement_status'] for t in bank_lines} == {'unresolved'}
         finally:
             _remove_session(sid)
+
+
+def _bank_statuses(rows):
+    with TestClient(app) as c:
+        sid = c.post('/api/restore-session', json={'transactions': rows}).json()['session_id']
+        try:
+            lines = c.get('/api/transactions', params={'sessionId': sid}).json()['transactions']
+            return [(t['סכום'], t['_settlement_status']) for t in lines if t['_is_bank_row']]
+        finally:
+            _remove_session(sid)
+
+
+def test_cash_advances_do_not_pair_with_another_owners_debits():
+    rows = [{**t, '_owner': 'Owner B'} if t['_is_bank_row'] else t
+            for t in _cash_advance_rows()]
+    statuses = _bank_statuses(rows)
+    assert statuses
+    assert not any(s == 'matched_import' for _, s in statuses)
+    assert dict(statuses)[-7284.31] == 'unresolved'
+
+
+def test_cash_advances_pair_with_joint_account_debits():
+    # The paying account is joint; a joint owner is compatible with either
+    # spouse's card, so the cycle still settles.
+    rows = [{**t, '_owner': 'joint'} if t['_is_bank_row'] else t
+            for t in _cash_advance_rows()]
+    assert {s for _, s in _bank_statuses(rows)} == {'matched_import'}
+
+
+def test_cash_advances_do_not_pair_with_another_cards_debits():
+    rows = []
+    for t in _cash_advance_rows():
+        t = dict(t)
+        t['ארבע ספרות אחרונות'] = '9688' if t['_is_bank_row'] else '2478'
+        rows.append(t)
+    statuses = _bank_statuses(rows)
+    assert not any(s == 'matched_import' for _, s in statuses)
+    assert dict(statuses)[-7284.31] == 'unresolved'
+
+
+def test_one_advance_with_two_candidate_debits_stays_unresolved():
+    rows = _cash_advance_rows()
+    rows.append(row('2026-11-26', 'ישראכרט חיוב', -200, bank=True, provider='bank', source='Bank A'))
+    statuses = _bank_statuses(rows)
+    assert len(statuses) == 4
+    assert not any(s == 'matched_import' for _, s in statuses)
+
+
+def test_advance_debit_candidate_for_another_cycle_blocks_settlement():
+    rows = [
+        # Cycle A is complete on its own: advance 200 + remainder 1000.
+        row('2026-12-05', 'Example shop', -1000, bill='2026-12-10', provider='isracard', source='Card A'),
+        dict(row('2026-12-08', 'משיכת מזומנים', -200, bill='2026-12-10', provider='isracard', source='Card A'),
+             קטגוריה='משיכת מזומן'),
+        # Cycle B's advance could equally own the single 200 debit, but B has
+        # no monthly debit of its own, so B alone could never settle — its
+        # candidacy still makes the 200 debit ambiguous for A.
+        row('2026-12-06', 'Example shop', -500, bill='2027-01-10', provider='isracard', source='Card A'),
+        dict(row('2026-12-09', 'משיכת מזומנים', -200, bill='2027-01-10', provider='isracard', source='Card A'),
+             קטגוריה='משיכת מזומן'),
+        row('2026-12-10', 'ישראכרט חיוב', -1000, bank=True, provider='bank', source='Bank A'),
+        row('2026-12-11', 'ישראכרט חיוב', -200, bank=True, provider='bank', source='Bank A'),
+    ]
+    assert {s for _, s in _bank_statuses(rows)} == {'unresolved'}
+
+
+def test_advance_candidate_of_a_remainderless_cycle_blocks_settlement():
+    rows = [
+        # Cycle A is complete on its own: advance 200 + remainder 1000.
+        row('2026-12-05', 'Example shop', -1000, bill='2026-12-10', provider='isracard', source='Card A'),
+        dict(row('2026-12-08', 'משיכת מזומנים', -200, bill='2026-12-10', provider='isracard', source='Card A'),
+             קטגוריה='משיכת מזומן'),
+        # Cycle B's advance could equally own the single 200 debit, but a
+        # refund offsets it, so B has no remainder and could never settle —
+        # its candidacy still makes the 200 debit ambiguous for A.
+        dict(row('2026-12-09', 'משיכת מזומנים', -200, bill='2027-01-10', provider='isracard', source='Card A'),
+             קטגוריה='משיכת מזומן'),
+        row('2026-12-09', 'Example refund', 200, bill='2027-01-10', provider='isracard', source='Card A'),
+        row('2026-12-10', 'ישראכרט חיוב', -1000, bank=True, provider='bank', source='Bank A'),
+        row('2026-12-11', 'ישראכרט חיוב', -200, bank=True, provider='bank', source='Bank A'),
+    ]
+    assert {s for _, s in _bank_statuses(rows)} == {'unresolved'}
+
+
+def test_remainder_candidate_of_an_incomplete_cycle_blocks_settlement():
+    rows = [
+        # Cycle A is complete on its own: advance 200 + remainder 500.
+        row('2026-12-05', 'Example shop', -500, bill='2026-12-10', provider='isracard', source='Card A'),
+        dict(row('2026-12-08', 'משיכת מזומנים', -200, bill='2026-12-10', provider='isracard', source='Card A'),
+             קטגוריה='משיכת מזומן'),
+        # Cycle B's remainder is also 500 and the same 500 debit sits in its
+        # billing window, but B's own advance debit is missing, so B could
+        # never settle — the shared remainder candidacy still blocks A.
+        row('2026-12-06', 'Example shop', -500, bill='2026-12-12', provider='isracard', source='Card A'),
+        dict(row('2026-12-09', 'משיכת מזומנים', -100, bill='2026-12-12', provider='isracard', source='Card A'),
+             קטגוריה='משיכת מזומן'),
+        row('2026-12-10', 'ישראכרט חיוב', -500, bank=True, provider='bank', source='Bank A'),
+        row('2026-12-11', 'ישראכרט חיוב', -200, bank=True, provider='bank', source='Bank A'),
+    ]
+    assert {s for _, s in _bank_statuses(rows)} == {'unresolved'}
 
 
 def test_empty_or_unrelated_scope_never_reports_another_owners_partial_months():

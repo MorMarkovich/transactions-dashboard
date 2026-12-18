@@ -221,12 +221,15 @@ export default function MonthlyBreakdown() {
 
   const filteredIndustryMonthly = useMemo<IndustryMonthlyData | null>(() => {
     if (!industryMonthly) return null
-    if (!selectedComparisonMonths.size || selectedComparisonMonths.size === industryMonthly.months.length) {
+    // Future months are excluded even before a selection exists (the raw
+    // passthrough used to leak a next-month billing cycle into the chart).
+    const monthIndices = industryMonthly.months
+      .map((m, i) => (!isFutureMonth(m)
+        && (!selectedComparisonMonths.size || selectedComparisonMonths.has(m)) ? i : -1))
+      .filter((i): i is number => i >= 0)
+    if (monthIndices.length === industryMonthly.months.length) {
       return industryMonthly
     }
-    const monthIndices = industryMonthly.months
-      .map((m, i) => (selectedComparisonMonths.has(m) ? i : -1))
-      .filter((i): i is number => i >= 0)
     return {
       months: monthIndices.map(i => industryMonthly.months[i]),
       series: industryMonthly.series.map(s => ({
@@ -241,13 +244,30 @@ export default function MonthlyBreakdown() {
     comparison && pieMonth ? comparison.categories.map(cat => ({name: cat.name, value: cat.months[pieMonth]?.amount ?? 0})) : [], 10,
   ), [comparison, pieMonth])
 
+  // Subcategory series with future months removed (months and data stay
+  // aligned), so neither the chart nor the pie can show a next-month cycle.
+  const visibleSubcategoryMonthly = useMemo<IndustryMonthlyData | null>(() => {
+    if (!subcategoryMonthly) return null
+    const monthIndices = subcategoryMonthly.months
+      .map((m, i) => (!isFutureMonth(m) ? i : -1))
+      .filter((i): i is number => i >= 0)
+    if (monthIndices.length === subcategoryMonthly.months.length) return subcategoryMonthly
+    return {
+      months: monthIndices.map(i => subcategoryMonthly.months[i]),
+      series: subcategoryMonthly.series.map(s => ({
+        ...s,
+        data: monthIndices.map(i => s.data[i]),
+      })),
+    }
+  }, [subcategoryMonthly])
+
   const subcategoryPieData = useMemo(() => {
-    if (!subcategoryMonthly || !pieMonth) return spendingPie([])
-    const index = subcategoryMonthly.months.indexOf(pieMonth)
-    return spendingPie(index < 0 ? [] : subcategoryMonthly.series.map(series => ({
+    if (!visibleSubcategoryMonthly || !pieMonth) return spendingPie([])
+    const index = visibleSubcategoryMonthly.months.indexOf(pieMonth)
+    return spendingPie(index < 0 ? [] : visibleSubcategoryMonthly.series.map(series => ({
       name: series.name, value: series.data[index] ?? 0,
     })))
-  }, [subcategoryMonthly, pieMonth])
+  }, [visibleSubcategoryMonthly, pieMonth])
 
   // ── Bars: the selected category's spend in every month ─────────────
   const categoryRow = useMemo(
@@ -258,6 +278,7 @@ export default function MonthlyBreakdown() {
   const categoryBars = useMemo(() => {
     if (!comparison || !categoryRow) return []
     return [...comparison.months]
+      .filter((m) => !isFutureMonth(m))
       .sort((a, b) => (monthKeyNum(a) ?? 0) - (monthKeyNum(b) ?? 0))
       .map((m) => ({
         label: m,
@@ -346,8 +367,8 @@ export default function MonthlyBreakdown() {
       />
       {partialMonths.length > 0 && (
         <section className="finance-panel" role="status">
-          <h2>{comparison.months.length ? 'חודשים עם פערים הוצאו מההשוואה' : 'השוואת ההוצאות אינה זמינה'}</h2>
-          <p>סיכום ההוצאות חלקי בחודשים {partialMonths.join(', ')}. חיובי אשראי בבנק טרם הותאמו לפירוט.</p>
+          <h2>{comparison.months.length ? 'חודשים עם פירוט חלקי נכללים בהשוואה' : 'השוואת ההוצאות אינה זמינה'}</h2>
+          <p>סיכום ההוצאות חלקי בחודשים {partialMonths.join(', ')}. חיובי אשראי בבנק טרם הותאמו לפירוט; הסכומים מוצגים כפי שנקלטו ומסומנים †.</p>
         </section>
       )}
 
@@ -379,7 +400,7 @@ export default function MonthlyBreakdown() {
         {(Boolean(category) || subcategories.length > 0) && <div className="active-filter-summary">משווה לאורך זמן: {[category, subcategories].filter(Boolean).join(' / ')}</div>}
       </section>
 
-      {category && selectedCategory === category && subcategoryMonthly && subcategoryMonthly.series.length > 0 && (
+      {category && selectedCategory === category && visibleSubcategoryMonthly && visibleSubcategoryMonthly.series.length > 0 && (
         <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} style={{ marginBottom: 'var(--space-lg)' }}>
           <div className="section-header-v2">
             <Layers size={18} />
@@ -388,9 +409,9 @@ export default function MonthlyBreakdown() {
           <Card className="glass-card" padding="md">
             <IndustryMonthlyChart
               data={subcategories.length ? {
-                months: subcategoryMonthly.months,
-                series: subcategoryMonthly.series.filter((item) => subcategories.includes(item.name)),
-              } : subcategoryMonthly}
+                months: visibleSubcategoryMonthly.months,
+                series: visibleSubcategoryMonthly.series.filter((item) => subcategories.includes(item.name)),
+              } : visibleSubcategoryMonthly}
               height={320}
             />
           </Card>

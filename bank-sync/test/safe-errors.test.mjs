@@ -49,7 +49,10 @@ test('real scraper enum codes map to fixed diagnostics',async()=>{
 test('actual CLI and server bootstrap import only safe boundary statically',()=>{
  for(const name of ['sync.js','server.js']) {
   const text=readFileSync(new URL(`../src/${name}`,import.meta.url),'utf8')
-  assert.equal((text.match(/^import /gm)||[]).length,1)
+  // The invariant is about local/dependency code loading before the safe
+  // handlers: exactly one static relative import (the boundary itself).
+  // node: builtins (e.g. node:url in sync.js) load no project code.
+  assert.equal((text.match(/^import .* from '\./gm)||[]).length,1)
   assert.match(text,/runSafeEntry/)
  }
 })

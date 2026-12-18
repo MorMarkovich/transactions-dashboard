@@ -4,6 +4,7 @@ import type { CategoryMonthlyComparisonData } from '../../services/types'
 import { formatCurrency } from '../../utils/formatting'
 import { useCategoryColor } from '../../hooks/useCategoryColor'
 import { currentMonthKey, monthKeyNum } from '../../utils/formatting'
+import { isFutureMonth } from '../../utils/monthComparison'
 
 interface CategoryMonthlyComparisonProps {
   data: CategoryMonthlyComparisonData
@@ -31,20 +32,30 @@ export default function CategoryMonthlyComparison({
   // Which months to show (default all). Always keep at least one selected.
   const [selectedMonths, setSelectedMonths] = useState<Set<string> | null>(null)
 
+  // Future months (a billing cycle dated next month) never appear on this
+  // page — no chip, no column — same exclusion as the page's other lists.
+  const availableMonths = useMemo(
+    () => data.months.filter((m) => !isFutureMonth(m)),
+    [data.months],
+  )
+  // Partial months are shown with their recorded totals and marked †.
+  const partial = data.partial_months ?? []
+  const monthLabel = (m: string) => (partial.includes(m) ? `${m} †` : m)
+
   // Oldest-first everywhere on this page (strips, chart, this table).
   const months = useMemo(() => {
-    const base = !selectedMonths ? data.months : data.months.filter((m) => selectedMonths.has(m))
-    const filtered = base.length ? base : data.months
+    const base = !selectedMonths ? availableMonths : availableMonths.filter((m) => selectedMonths.has(m))
+    const filtered = base.length ? base : availableMonths
     return [...filtered].sort((a, b) => (monthKeyNum(a) ?? 0) - (monthKeyNum(b) ?? 0))
-  }, [data.months, selectedMonths])
+  }, [availableMonths, selectedMonths])
   // The table flows RTL, so reversed DOM order puts the oldest month on the
   // left - the same visual direction as the LTR chips row and the chart.
   const tableMonths = useMemo(() => [...months].reverse(), [months])
   // Chips always show the FULL sorted list; a deselected month stays visible
   // (aria-pressed=false) so it can be re-selected.
   const allMonths = useMemo(
-    () => [...data.months].sort((a, b) => (monthKeyNum(a) ?? 0) - (monthKeyNum(b) ?? 0)),
-    [data.months],
+    () => [...availableMonths].sort((a, b) => (monthKeyNum(a) ?? 0) - (monthKeyNum(b) ?? 0)),
+    [availableMonths],
   )
 
   // Totals follow the VISIBLE months: a row's total is the sum of its visible
@@ -57,7 +68,7 @@ export default function CategoryMonthlyComparison({
 
   const toggleMonth = (m: string) => {
     setSelectedMonths((prev) => {
-      const base = prev ?? new Set(data.months)
+      const base = prev ?? new Set(availableMonths)
       const next = new Set(base)
       if (next.has(m)) {
         if (next.size > 1) next.delete(m)
@@ -68,7 +79,7 @@ export default function CategoryMonthlyComparison({
     })
   }
 
-  if (!data.months.length || !data.categories.length) {
+  if (!availableMonths.length || !data.categories.length) {
     return (
       <div style={{ textAlign: 'center', padding: 40, color: 'var(--text-muted)' }}>
         אין נתונים להשוואה
@@ -132,7 +143,7 @@ export default function CategoryMonthlyComparison({
                   fontFamily: 'var(--font-mono)',
                 }}
               >
-                {m}
+                {monthLabel(m)}
               </button>
             )
           })}
@@ -163,7 +174,7 @@ export default function CategoryMonthlyComparison({
               </th>
               {tableMonths.map((m) => (
                 <th key={m} style={{ padding: '10px 12px', color: 'var(--text-secondary)', fontWeight: 700, fontFamily: 'var(--font-mono)', whiteSpace: 'nowrap' }}>
-                  {m}
+                  {monthLabel(m)}
                 </th>
               ))}
               <th

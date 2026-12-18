@@ -61,6 +61,54 @@ def _is_cash_withdrawal(row):
     return bool(_CASH_WITHDRAWAL_TEXT.search(_text(row.get('תיאור'))))
 
 
+# A joint bank account pays both spouses' cards, so a joint/shared owner on
+# either side is compatible with any personal owner; two different personal
+# owners are not.
+_JOINT_OWNERS = {'joint', 'משותף'}
+
+
+def _owners_compatible(bank_owner, group_owner):
+    bank_key = _text(bank_owner).lower()
+    group_key = _text(group_owner).lower()
+    if not bank_key or not group_key:
+        return True
+    if bank_key in _JOINT_OWNERS or group_key in _JOINT_OWNERS:
+        return True
+    return bank_key == group_key
+
+
+def _suffix_key(value):
+    """Normalize a card suffix ('2478', 2478.0, '****2478') or return ''."""
+    text = _text(value)
+    if re.fullmatch(r'\d+\.0+', text):
+        text = text.split('.')[0]
+    match = re.fullmatch(r'[*•\s-]*(\d{4})', text)
+    return match.group(1) if match else ''
+
+
+def _account_compatible(entry, group):
+    """Whether a bank debit may belong to a card cycle's account at all.
+
+    entry: (idx, issuer, owner, currency, billed, booked, amount, link,
+    source_id, suffix); group: (provider, billed, owner, source, source_id,
+    suffix, link, currency). Identity fields constrain the match only where
+    both sides carry them: owner (with joint/shared compatible with any
+    personal owner), statement link, stable card source ID, and card suffix.
+    """
+    if not _owners_compatible(entry[2], group[2]):
+        return False
+    if entry[7] and group[6] and entry[7] != group[6]:
+        return False
+    entry_suffix = _suffix_key(entry[9]) or _suffix_key(entry[8])
+    group_suffix = _suffix_key(group[5]) or _suffix_key(group[4])
+    if entry_suffix and group_suffix and entry_suffix != group_suffix:
+        return False
+    if (entry[8] and group[4] and not _suffix_key(entry[8])
+            and not _suffix_key(group[4]) and entry[8] != group[4]):
+        return False
+    return True
+
+
 def _pair_advances(advances, pool):
     """Pair each advance with a distinct, equal bank debit posted after it.
 
@@ -95,34 +143,66 @@ def _match_cash_advance_cycles(statuses, bank, groups, advances_by_group, settle
     A cycle settles here only when every advance in it pairs with a distinct
     equal debit and exactly one further debit covers the exact remainder
     near the billing date. Any ambiguity — a missing debit, a competing
-    cycle claiming the same debit — leaves every row as it was.
+    cycle claiming the same debit — leaves every row as it was. Debits are
+    first restricted to the cycle's own account (owner/card identity, see
+    _account_compatible), and a debit that is even a *candidate* for another
+    cycle — as an advance pairing or as its remainder — settles nothing:
+    candidacy across cycles is ambiguity, not just an actual double claim.
     """
     pool_by_issuer = defaultdict(list)
     for entry in bank:
         if statuses.get(entry[0]) != 'matched_import':
             pool_by_issuer[entry[1]].append(entry)
-    claims = defaultdict(set)
-    plans = {}
+    eligible = {}
+    candidate_groups = defaultdict(set)
     for group, advances in advances_by_group.items():
         if group in settled_groups or group[-1] != 'ILS':
             continue
         if any(day is None for _, day in advances):
             continue
-        billed = group[1]
+        pool = [entry for entry in pool_by_issuer.get(group[0], [])
+                if _account_compatible(entry, group)]
+        # Candidacy is registered for every cycle that could own a debit —
+        # including cycles that can never settle on their own (no positive
+        # remainder, an advance with no pairing debit). A debit another cycle
+        # could own is ambiguous for the claiming cycle even when the other
+        # cycle's own evidence is incomplete.
+        for amount, day in advances:
+            for entry in pool:
+                if (entry[6] == amount and entry[5] is not None
+                        and 0 <= (entry[5] - day).days <= _ADVANCE_WINDOW_DAYS):
+                    candidate_groups[entry[0]].add(group)
         remainder = -sum(groups[group]) - sum(amount for amount, _ in advances)
         if remainder <= 0:
             continue
-        pool = pool_by_issuer.get(group[0], [])
+        eligible[group] = (advances, remainder, pool)
+        billed = group[1]
+        for entry in pool:
+            if (entry[6] == remainder and entry[5] is not None
+                    and _REMAINDER_WINDOW_DAYS[0] <= (entry[5] - billed).days <= _REMAINDER_WINDOW_DAYS[1]):
+                candidate_groups[entry[0]].add(group)
+    proposals = {}
+    for group, (advances, remainder, pool) in eligible.items():
         chosen = _pair_advances(advances, pool)
         if chosen is None:
             continue
+        billed = group[1]
         rest = [entry for entry in pool if entry[6] == remainder and entry[0] not in chosen
                 and entry[5] is not None
                 and _REMAINDER_WINDOW_DAYS[0] <= (entry[5] - billed).days <= _REMAINDER_WINDOW_DAYS[1]]
+        for entry in rest:
+            candidate_groups[entry[0]].add(group)
+        proposals[group] = (chosen, rest)
+    claims = defaultdict(set)
+    plans = {}
+    for group, (chosen, rest) in proposals.items():
         if len(rest) != 1:
             continue
-        plans[group] = [*chosen, rest[0][0]]
-        for idx in plans[group]:
+        plan = [*chosen, rest[0][0]]
+        if any(len(candidate_groups[idx]) > 1 for idx in plan):
+            continue
+        plans[group] = plan
+        for idx in plan:
             claims[idx].add(group)
     for plan in plans.values():
         if all(len(claims[idx]) == 1 for idx in plan):
@@ -172,7 +252,8 @@ def classify_settlements(df):
                 df.at[i, '_reconciliation_bank_source'] = True
             issuer = _issuer_of_debit(row['תיאור'])
             if issuer and amount < 0 and currency == 'ILS':
-                bank.append((i, issuer, owner, currency, billed, booked, -amount, cycle_link))
+                bank.append((i, issuer, owner, currency, billed, booked, -amount, cycle_link,
+                             source_id, card_suffix))
         elif not (pd.notna(pending) and pending == True):
             if provider in _ISSUERS and billed:
                 group = (provider, billed, owner, source, source_id, card_suffix, cycle_link, currency)
@@ -184,7 +265,7 @@ def classify_settlements(df):
                 untagged_card_dates[billed].append(i)
     candidates = {}
     use_counts = defaultdict(int)
-    for i, issuer, owner, currency, billed, booked, amount, cycle_link in bank:
+    for i, issuer, owner, currency, billed, booked, amount, cycle_link, _src_id, _suffix in bank:
         periods = {d for d in (billed, booked) if d}
         overlap = [k for k in groups if k[0] == issuer and k[-1] == currency and
                    (k[1] in periods or any(k[1].strftime('%Y-%m') == d.strftime('%Y-%m') for d in periods))]

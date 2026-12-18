@@ -39,7 +39,7 @@ const data = {
 }
 
 describe('CategoryMonthlyComparison delta arrows', () => {
-  it('renders no arrow for empty cells, current month, or future months', () => {
+  it('renders no arrow for empty cells or the current month, and no future month at all', () => {
     const { container } = render(<CategoryMonthlyComparison data={data} dateType="transaction" />)
     const rows = [...container.querySelectorAll('tbody tr')]
     const cellsOf = (name: string) => {
@@ -49,18 +49,30 @@ describe('CategoryMonthlyComparison delta arrows', () => {
     const svgCount = (td: Element) => td.querySelectorAll('svg').length
 
     // DOM order is newest-first so the RTL table reads oldest-first visually,
-    // matching the LTR month strips and the comparison chart: NEXT, CURRENT, PREV
+    // matching the LTR month strips and the comparison chart: CURRENT, PREV.
+    // The future month (NEXT) gets neither a column nor a toggle chip.
     const headMonths = [...container.querySelectorAll('thead th')].map((th) => th.textContent)
-    expect(headMonths).toEqual(['קטגוריה', NEXT, CURRENT, PREV, 'סה"כ'])
+    expect(headMonths).toEqual(['קטגוריה', CURRENT, PREV, 'סה"כ'])
+    const chips = [...container.querySelectorAll('button[aria-pressed]')].map((b) => b.textContent?.trim())
+    expect(chips).not.toContain(NEXT)
 
     const food = cellsOf('אוכל')
-    expect(svgCount(food[1])).toBe(0) // future month: no delta
-    expect(svgCount(food[2])).toBe(0) // in-progress month: no misleading delta
-    expect(svgCount(food[3])).toBe(1) // past, populated month keeps its arrow
+    expect(svgCount(food[1])).toBe(0) // in-progress month: no misleading delta
+    expect(svgCount(food[2])).toBe(1) // past, populated month keeps its arrow
 
     const flights = cellsOf('טיסות ותיירות')
-    expect(svgCount(flights[3])).toBe(0) // empty past cell: no arrow despite delta_abs
-    expect(flights[3].textContent).toContain('—')
+    expect(svgCount(flights[2])).toBe(0) // empty past cell: no arrow despite delta_abs
+    expect(flights[2].textContent).toContain('—')
+  })
+
+  it('marks partial months with † in chips and headers', () => {
+    const partialData = { ...data, months: [PREV, CURRENT], partial_months: [CURRENT] }
+    const { container } = render(<CategoryMonthlyComparison data={partialData} dateType="transaction" />)
+    const headMonths = [...container.querySelectorAll('thead th')].map((th) => th.textContent)
+    expect(headMonths).toEqual(['קטגוריה', `${CURRENT} †`, PREV, 'סה"כ'])
+    const chips = [...container.querySelectorAll('button[aria-pressed]')].map((b) => b.textContent?.trim())
+    expect(chips).toContain(`${CURRENT} †`)
+    expect(chips).toContain(PREV)
   })
 })
 

@@ -3301,10 +3301,11 @@ def get_category_monthly_comparison(
     expenses = spending_rows(df)
     empty = {"months": [], "categories": [], "month_totals": {}, "grand_total": 0}
     if partial_months:
-        # Exclude the affected months from every denominator. A single
-        # unresolved statement should not hide all other periods.
+        # Partial months stay IN the comparison with their recorded totals —
+        # the same philosophy as the month overview: show what was recorded
+        # and flag it (partial_months), never hide a period because one
+        # statement is unresolved. Consumers mark these months with a caveat.
         empty["partial_months"] = partial_months
-        expenses = expenses.loc[~_month_series(expenses, date_type).isin(partial_months)].copy()
     if expenses.empty:
         return empty
 
