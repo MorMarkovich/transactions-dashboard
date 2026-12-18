@@ -26,6 +26,28 @@ export const quarantineKey = (base: string): string => `${base}:pre-isolation-qu
 
 export const LAST_SESSION_BASE = 'transactions-dashboard:last-session'
 export const SNAPSHOT_SEEN_BASE = 'transactions-dashboard:snapshot-seen'
+
+/** The two per-user localStorage keys that point at the remembered backend
+ *  session and the timestamp of the snapshot that session was built from. */
+export function sessionPointerKeys(userId: string): { lastSessionKey: string; snapshotSeenKey: string } {
+  return {
+    lastSessionKey: scoped(LAST_SESSION_BASE, userId),
+    snapshotSeenKey: scoped(SNAPSHOT_SEEN_BASE, userId),
+  }
+}
+
+/** Forget the remembered-session pointers (sign-out): the next sign-in must
+ *  run a full restore from the newest snapshot rather than resurrect a
+ *  session whose snapshot marker may no longer match its payload. */
+export function clearSessionPointers(userId: string): void {
+  try {
+    const { lastSessionKey, snapshotSeenKey } = sessionPointerKeys(userId)
+    localStorage.removeItem(lastSessionKey)
+    localStorage.removeItem(snapshotSeenKey)
+  } catch {
+    // Storage unavailable (private mode) — nothing to clear.
+  }
+}
 export const FILTERS_BASE = 'transactions-dashboard:filters:v1'
 export const PRESETS_BASE = 'txn-filter-presets'
 

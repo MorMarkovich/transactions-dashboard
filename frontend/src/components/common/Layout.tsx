@@ -10,7 +10,7 @@ import CommandPalette from './CommandPalette'
 import { LayoutDashboard, CreditCard, Receipt, CalendarRange, Menu, X, History } from 'lucide-react'
 import Skeleton from '../ui/Skeleton'
 import { useAuth } from '../../lib/AuthContext'
-import { scoped, LAST_SESSION_BASE, SNAPSHOT_SEEN_BASE } from '../../lib/userStorage'
+import { sessionPointerKeys } from '../../lib/userStorage'
 import { isValidRuleCategory, migrateRule } from '../../utils/constants'
 import { supabaseApi } from '../../services/supabaseApi'
 import { transactionsApi } from '../../services/api'
@@ -215,8 +215,7 @@ export default function Layout({ children }: LayoutProps) {
   })
   const [restoreFailed, setRestoreFailed] = useState(false)
   const newVersion = useNewVersionAvailable()
-  const lastSessionKey = scoped(LAST_SESSION_BASE, user?.id ?? '')
-  const snapshotSeenKey = scoped(SNAPSHOT_SEEN_BASE, user?.id ?? '')
+  const { lastSessionKey, snapshotSeenKey } = sessionPointerKeys(user?.id ?? '')
   const [snapshotAt, setSnapshotAt] = useState<string | null>(() => (user ? localStorage.getItem(snapshotSeenKey) : null))
   const snapshotStamp = !sessionValidating && snapshotAt ? formatStamp(snapshotAt) : null
 
@@ -270,18 +269,26 @@ export default function Layout({ children }: LayoutProps) {
     }
 
     const doRestore = (attempt = 0): Promise<void> => {
-      const snapshotAtPromise = supabaseApi.getLatestSnapshotAt(user.id).catch(() => null)
+      // The seen-marker is single-sourced from the payload read:
+      // getLatestSnapshot returns the created_at of the very copy whose rows
+      // are uploaded below. A parallel getLatestSnapshotAt read could
+      // straddle a fresh snapshot insert and mark a NEWER copy as seen while
+      // the session was built from the older payload — the stale session
+      // would then pass every later freshness check and be served forever.
+      let payloadSnapshotAt: string | null = null
       // Load saved transactions AND user-defined category rules in parallel,
       // then pass both to /restore-session so the rules are applied during
       // re-categorization.
       return Promise.all([
-        supabaseApi.getLatestTransactions(user.id),
+        supabaseApi.getLatestSnapshot(user.id),
         supabaseApi.getCategoryRules(user.id),
         supabaseApi.getTransactionOverrides(user.id).catch(() => []),
         supabaseApi.getUserCategories(user.id).catch(() => []),
         supabaseApi.getTransactionNotes(user.id).catch(() => []),
       ])
-        .then(([transactions, rules, overrides, customCats, notes]) => {
+        .then(([snapshot, rules, overrides, customCats, notes]) => {
+          const transactions = snapshot?.transactions ?? null
+          payloadSnapshotAt = snapshot?.createdAt ?? null
           if (stale()) return
           if (!transactions || transactions.length === 0) {
             // Nothing saved to rebuild from. If the URL still carries the
@@ -311,11 +318,12 @@ export default function Layout({ children }: LayoutProps) {
         .then(response => {
           if (stale()) return
           if (response?.success && response.session_id) {
-            snapshotAtPromise.then((at) => {
-              // The scoped key records a fact about this account's device
-              // state and stays correct after a switch; the setState does not.
-              if (at) { localStorage.setItem(snapshotSeenKey, at); if (!stale()) setSnapshotAt(at) }
-            })
+            // Record the payload copy's own timestamp as seen — never a
+            // value read separately from the rows this session was built on.
+            if (payloadSnapshotAt) {
+              localStorage.setItem(snapshotSeenKey, payloadSnapshotAt)
+              setSnapshotAt(payloadSnapshotAt)
+            }
             navigateWithSession(response.session_id)
             // The slow AI fallback (Claude + web search) runs in the
             // background — restore no longer waits for it, so the app paints

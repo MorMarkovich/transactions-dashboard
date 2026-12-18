@@ -34,6 +34,7 @@ vi.mock('../../services/api', () => ({
 vi.mock('../../services/supabaseApi', () => ({
   supabaseApi: {
     getLatestSnapshotAt: vi.fn(),
+    getLatestSnapshot: vi.fn(),
     getLatestTransactions: vi.fn(),
     getCategoryRules: vi.fn(),
     getTransactionOverrides: vi.fn(),
@@ -45,7 +46,7 @@ vi.mock('../../services/supabaseApi', () => ({
 
 const getMetrics = vi.mocked(transactionsApi.getMetrics)
 const restoreSession = vi.mocked(transactionsApi.restoreSession)
-const getLatestTransactions = vi.mocked(supabaseApi.getLatestTransactions)
+const getLatestSnapshot = vi.mocked(supabaseApi.getLatestSnapshot)
 
 const USER_A = { id: 'user-a', email: 'a@example.com' }
 const USER_B = { id: 'user-b', email: 'b@example.com' }
@@ -94,6 +95,7 @@ beforeEach(() => {
   sessionStorage.clear()
   setUser(USER_A)
   vi.mocked(supabaseApi.getLatestSnapshotAt).mockResolvedValue(null)
+  getLatestSnapshot.mockResolvedValue({ transactions: null, createdAt: null })
   vi.mocked(supabaseApi.getCategoryRules).mockResolvedValue([])
   vi.mocked(supabaseApi.getTransactionOverrides).mockResolvedValue([])
   vi.mocked(supabaseApi.getUserCategories).mockResolvedValue([])
@@ -107,7 +109,7 @@ describe('Layout session restore — dead session in URL', () => {
   it('drops a dead sample session (backend restart) instead of looping on errors', async () => {
     markSampleSession('sample-xyz')
     getMetrics.mockRejectedValue(notFound())
-    getLatestTransactions.mockResolvedValue([]) // new user: nothing saved to rebuild from
+    getLatestSnapshot.mockResolvedValue({ transactions: [], createdAt: null }) // new user: nothing saved to rebuild from
 
     renderAt('/?session_id=sample-xyz')
 
@@ -119,7 +121,7 @@ describe('Layout session restore — dead session in URL', () => {
 
   it('removes only session_id and preserves other params and the hash', async () => {
     getMetrics.mockRejectedValue(notFound())
-    getLatestTransactions.mockResolvedValue([])
+    getLatestSnapshot.mockResolvedValue({ transactions: [], createdAt: null })
 
     renderAt('/transactions?session_id=dead-real&month=10%2F2026#frag')
 
@@ -132,19 +134,19 @@ describe('Layout session restore — dead session in URL', () => {
     markSampleSession('a-dead-sample')
     getMetrics.mockImplementation((sid: string) =>
       sid === 'b-live' ? Promise.resolve({} as never) : Promise.reject(notFound()))
-    const slow = deferred<never[]>()
-    getLatestTransactions.mockReturnValue(slow.promise)
+    const slow = deferred<{ transactions: never[]; createdAt: string | null }>()
+    getLatestSnapshot.mockReturnValue(slow.promise)
 
     renderAt('/?session_id=a-dead-sample', <NavButton to="/?session_id=b-live" label="switch" />)
 
     // A's restore is in flight; B signs in and lands on B's live session.
-    await waitFor(() => expect(getLatestTransactions).toHaveBeenCalled())
+    await waitFor(() => expect(getLatestSnapshot).toHaveBeenCalled())
     setUser(USER_B)
     act(() => screen.getByText('switch').click())
     await waitFor(() => expect(locations.at(-1)).toBe('/?session_id=b-live'))
 
     // A's restore finishes late: it must not touch B's URL or the marker.
-    act(() => slow.resolve([]))
+    act(() => slow.resolve({ transactions: [], createdAt: null }))
     await new Promise((r) => setTimeout(r, 50))
     expect(locations.at(-1)).toBe('/?session_id=b-live')
     expect(getSampleSessionId()).toBe('a-dead-sample')
@@ -153,7 +155,7 @@ describe('Layout session restore — dead session in URL', () => {
 
   it('still rebuilds the session from saved data when the URL id is dead (positive)', async () => {
     getMetrics.mockRejectedValue(notFound())
-    getLatestTransactions.mockResolvedValue([{ 'סכום': -10 }] as never)
+    getLatestSnapshot.mockResolvedValue({ transactions: [{ 'סכום': -10 }], createdAt: '2026-12-01T00:00:00Z' })
     restoreSession.mockResolvedValue({ success: true, session_id: 'new-9' } as never)
 
     renderAt('/transactions?session_id=dead-real&month=05%2F2026&date_type=billing')
@@ -169,7 +171,7 @@ describe('Layout session restore — dead session in URL', () => {
 
     await waitFor(() => expect(screen.getByText('PAGE')).toBeTruthy())
     await waitFor(() => expect(locations.at(-1)).toBe('/?session_id=ok-1'))
-    expect(getLatestTransactions).not.toHaveBeenCalled()
+    expect(getLatestSnapshot).not.toHaveBeenCalled()
     expect(restoreSession).not.toHaveBeenCalled()
   })
 })
@@ -184,14 +186,14 @@ describe('Layout session restore — remembered session boot (reload recovery)',
     renderAt('/')
 
     await waitFor(() => expect(locations.at(-1)).toBe('/?session_id=rem-1'))
-    expect(getLatestTransactions).not.toHaveBeenCalled()
+    expect(getLatestSnapshot).not.toHaveBeenCalled()
     expect(restoreSession).not.toHaveBeenCalled()
   })
 
   it('rebuilds from Supabase when the remembered session died (backend cold start)', async () => {
     localStorage.setItem(LAST, 'rem-dead')
     getMetrics.mockRejectedValue(notFound())
-    getLatestTransactions.mockResolvedValue([{ 'סכום': -10 }] as never)
+    getLatestSnapshot.mockResolvedValue({ transactions: [{ 'סכום': -10 }], createdAt: '2026-12-01T00:00:00Z' })
     restoreSession.mockResolvedValue({ success: true, session_id: 'new-1' } as never)
 
     renderAt('/')
@@ -201,7 +203,7 @@ describe('Layout session restore — remembered session boot (reload recovery)',
   })
 
   it('new user, no URL session and nothing remembered: lands on empty state, no loop', async () => {
-    getLatestTransactions.mockResolvedValue([])
+    getLatestSnapshot.mockResolvedValue({ transactions: [], createdAt: null })
 
     renderAt('/')
 
@@ -215,7 +217,7 @@ describe('Layout session restore — remembered session boot (reload recovery)',
 describe('Layout session restore — 429 retry keeps validating (no empty-state flash)', () => {
   it('holds the skeleton until the awaited retry completes, then restores', async () => {
     getMetrics.mockRejectedValue(notFound())
-    getLatestTransactions.mockResolvedValue([{ 'סכום': -10 }] as never)
+    getLatestSnapshot.mockResolvedValue({ transactions: [{ 'סכום': -10 }], createdAt: '2026-12-01T00:00:00Z' })
     restoreSession
       .mockRejectedValueOnce({ response: { status: 429, headers: { 'retry-after': '2' } } })
       .mockResolvedValueOnce({ success: true, session_id: 'r2' } as never)
@@ -233,7 +235,7 @@ describe('Layout session restore — 429 retry keeps validating (no empty-state 
 
   it('shows the retry screen (not the empty state) when the retry also fails', async () => {
     getMetrics.mockRejectedValue(notFound())
-    getLatestTransactions.mockResolvedValue([{ 'סכום': -10 }] as never)
+    getLatestSnapshot.mockResolvedValue({ transactions: [{ 'סכום': -10 }], createdAt: '2026-12-01T00:00:00Z' })
     restoreSession
       .mockRejectedValueOnce({ response: { status: 429, headers: { 'retry-after': '2' } } })
       .mockRejectedValueOnce({ response: { status: 500 } })
@@ -262,14 +264,14 @@ describe('initial widget gate', () => {
     expect(screen.queryByText('PAGE')).toBeNull()
     await act(async () => order === 'metrics first' ? finishSnapshot() : finishMetrics())
     expect(await screen.findByText('PAGE')).toBeTruthy()
-    expect(getLatestTransactions).not.toHaveBeenCalled()
+    expect(getLatestSnapshot).not.toHaveBeenCalled()
   })
 
   it('keeps widgets hidden until a newer saved snapshot replaces the old session', async () => {
     const restore = deferred<Awaited<ReturnType<typeof restoreSession>>>()
     getMetrics.mockResolvedValueOnce({} as never)
     vi.mocked(supabaseApi.getLatestSnapshotAt).mockResolvedValue('2026-11-10T00:00:00Z')
-    getLatestTransactions.mockResolvedValueOnce([{ 'סכום': -25 }] as never)
+    getLatestSnapshot.mockResolvedValueOnce({ transactions: [{ 'סכום': -25 }], createdAt: '2026-11-10T00:00:00Z' })
     restoreSession.mockReturnValueOnce(restore.promise)
     renderAt('/?session_id=outdated')
     await waitFor(() => expect(restoreSession).toHaveBeenCalledTimes(1))
@@ -294,7 +296,31 @@ describe('unverified sessions', () => {
     expect(await screen.findByRole('alert')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'נסה שוב' })).toBeTruthy()
     expect(screen.queryByText('PAGE')).toBeNull()
-    expect(getLatestTransactions).not.toHaveBeenCalled()
+    expect(getLatestSnapshot).not.toHaveBeenCalled()
     expect(restoreSession).not.toHaveBeenCalled()
+  })
+})
+
+describe('Layout session restore — snapshot marker single-sourcing', () => {
+  it('marks the payload copy as seen, even when a newer copy exists by marker-read time', async () => {
+    // A newer snapshot copy lands after the payload was read (a bank sync
+    // finishing mid-restore). The session is built from the payload copy, so
+    // the seen-marker must be THAT copy's created_at: marking the newer copy
+    // as seen would let this stale session pass every later freshness check
+    // (isNewer in the validation path) and be served indefinitely, all while
+    // the header displays the newer copy's timestamp.
+    vi.mocked(supabaseApi.getLatestSnapshotAt).mockResolvedValue('2026-12-18T12:05:00Z')
+    getLatestSnapshot.mockResolvedValue({
+      transactions: [{ 'סכום': -10 }],
+      createdAt: '2026-12-18T12:00:00Z',
+    })
+    restoreSession.mockResolvedValue({ success: true, session_id: 'new-3' } as never)
+
+    renderAt('/')
+
+    await waitFor(() => expect(locations.at(-1)).toBe('/?session_id=new-3'))
+    expect(localStorage.getItem('transactions-dashboard:snapshot-seen:user-a')).toBe('2026-12-18T12:00:00Z')
+    // The restore path never consults the independent timestamp read at all.
+    expect(supabaseApi.getLatestSnapshotAt).not.toHaveBeenCalled()
   })
 })
