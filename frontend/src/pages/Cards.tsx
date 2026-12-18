@@ -94,7 +94,7 @@ function Statements({ data }: { data: CardStatements }) {
   const cycle = monthCycles.find(c => key(c) === selection) || monthCycles[0]
   const changeMonth = (next: string) => {
     setChosen(next)
-    const match = cycle?.card && cycles.find(c => c.owner===cycle.owner && c.issuer===cycle.issuer && c.card === cycle.card && period(c.billing_date) === next)
+    const match = cycle && cycles.find(c => c.owner===cycle.owner && c.issuer===cycle.issuer && c.card === cycle.card && c.last_four === cycle.last_four && period(c.billing_date) === next)
     setSelection(match ? key(match) : '')
   }
   return (

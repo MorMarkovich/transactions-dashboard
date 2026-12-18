@@ -5,7 +5,12 @@ import type { CardCycle, CardStatements } from '../../services/types'
 import { formatCurrency, formatDate } from '../../utils/formatting'
 
 export function cardKey(c: CardCycle) {
-  return JSON.stringify([c.owner, c.issuer, c.card, c.billing_date])
+  // last_four is part of the identity: since the per-suffix statement split,
+  // one owner/issuer/billing cycle can yield several groups that all carry
+  // card=null and differ only by suffix (e.g. Shelly's 9688 vs 7934 groups).
+  // Without it those groups share a key — duplicate pills, and selection by
+  // key always resolves to the first group.
+  return JSON.stringify([c.owner, c.issuer, c.card, c.last_four, c.billing_date])
 }
 
 // The line pattern is static. One SVG path avoids rebuilding dozens of DOM
