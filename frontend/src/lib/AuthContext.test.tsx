@@ -1,17 +1,20 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import { renderHook } from '@testing-library/react'
+import { act, renderHook, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 
 const signUp = vi.fn()
 const resetPasswordForEmail = vi.fn()
 const updateUser = vi.fn()
+const getSession = vi.fn(async () => ({ data: { session: null } }))
+const authSignOut = vi.fn()
 vi.mock('./supabase', () => ({
   supabase: {
     auth: {
-      getSession: () => Promise.resolve({ data: { session: null } }),
+      getSession: () => getSession(),
       onAuthStateChange: () => ({ data: { subscription: { unsubscribe: () => {} } } }),
       signUp: (...a: unknown[]) => signUp(...a),
       signInWithPassword: vi.fn(),
+      signOut: (...a: unknown[]) => authSignOut(...a),
       resetPasswordForEmail: (...a: unknown[]) => resetPasswordForEmail(...a),
       updateUser: (...a: unknown[]) => updateUser(...a),
     },
@@ -85,5 +88,34 @@ describe('account updates', () => {
     updateUser.mockResolvedValue({ error: { message: 'Email address already registered' } })
     const { result } = renderHook(() => useAuth(), { wrapper })
     expect((await result.current.updateEmail('n@b.co')).error).toBe('המייל כבר רשום')
+  })
+})
+
+describe('signOut', () => {
+  const LAST = 'transactions-dashboard:last-session:user-1' // per-user scoped keys
+  const SEEN = 'transactions-dashboard:snapshot-seen:user-1'
+
+  beforeEach(() => {
+    localStorage.clear()
+    getSession.mockReset()
+    authSignOut.mockReset()
+    getSession.mockResolvedValue({ data: { session: { user: { id: 'user-1' }, access_token: 't' } } } as never)
+    authSignOut.mockResolvedValue({ error: null })
+  })
+
+  it('clears the per-user session pointers so the next sign-in restores fresh', async () => {
+    localStorage.setItem(LAST, 'sess-1')
+    localStorage.setItem(SEEN, '2026-12-18T12:00:00Z')
+    localStorage.setItem('transactions-dashboard:last-session:user-2', 'sess-2')
+
+    const { result } = renderHook(() => useAuth(), { wrapper })
+    await waitFor(() => expect(result.current.user?.id).toBe('user-1'))
+    await act(async () => { await result.current.signOut() })
+
+    expect(authSignOut).toHaveBeenCalledTimes(1)
+    expect(localStorage.getItem(LAST)).toBeNull()
+    expect(localStorage.getItem(SEEN)).toBeNull()
+    // Another user's pointers are not this sign-out's business.
+    expect(localStorage.getItem('transactions-dashboard:last-session:user-2')).toBe('sess-2')
   })
 })

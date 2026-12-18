@@ -102,19 +102,30 @@ const rawSupabaseApi = {
     return (data[0].created_at as string) ?? null;
   },
 
-  getLatestTransactions: async (userId: string): Promise<unknown[] | null> => {
+  /**
+   * The newest saved snapshot as ONE read: the rows together with the
+   * created_at of the very copy they came from. A caller recording "which
+   * snapshot have I seen" must take the timestamp from here — a separate
+   * getLatestSnapshotAt read can straddle a fresh insert and end up
+   * describing a newer copy than the payload, which would poison the
+   * seen-marker (the session would look current while serving older rows).
+   */
+  getLatestSnapshot: async (
+    userId: string,
+  ): Promise<{ transactions: unknown[] | null; createdAt: string | null }> => {
     const { data, error } = await supabase
       .from('saved_transactions')
-      .select('data')
+      .select('data, created_at')
       .eq('user_id', userId)
       .order('created_at', { ascending: false })
       .order('id', { ascending: false })
       .limit(1);
-    if (error || !data || data.length === 0) return null;
+    if (error || !data || data.length === 0) return { transactions: null, createdAt: null };
+    const createdAt = (data[0].created_at as string) ?? null;
 
     // New format: single row whose data is already a full array
     if (Array.isArray(data[0].data)) {
-      return data[0].data as unknown[];
+      return { transactions: data[0].data as unknown[], createdAt };
     }
 
     // Old format: one row per transaction. Fetch all rows only for this legacy
@@ -124,7 +135,7 @@ const rawSupabaseApi = {
       .select('data')
       .eq('user_id', userId)
       .order('created_at', { ascending: false });
-    if (legacyError || !legacyRows) return null;
+    if (legacyError || !legacyRows) return { transactions: null, createdAt };
     const transactions = legacyRows.map(row => {
       const d = row.data;
       if (typeof d === 'string') {
@@ -133,7 +144,11 @@ const rawSupabaseApi = {
       return d;
     }).filter(Boolean);
 
-    return transactions.length > 0 ? transactions : null;
+    return { transactions: transactions.length > 0 ? transactions : null, createdAt };
+  },
+
+  getLatestTransactions: async (userId: string): Promise<unknown[] | null> => {
+    return (await supabaseApi.getLatestSnapshot(userId)).transactions;
   },
 
   // ─── Category Rules (user-edited categories) ──────────────────────────

@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react'
 import { supabase } from './supabase'
-import { migrateUserState } from './userStorage'
+import { migrateUserState, clearSessionPointers } from './userStorage'
 import type { User, Session } from '@supabase/supabase-js'
 
 interface AuthContextType {
@@ -85,8 +85,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   const signOut = async () => {
+    // Capture the id first: the pointers are scoped per user, and once
+    // Supabase signs out there is no user left to scope them by.
+    const userId = user?.id
     const { error } = await supabase.auth.signOut()
     if (error) throw error
+    // Forget this user's remembered-session pointers so the next sign-in
+    // runs a full restore from the newest snapshot instead of resurrecting
+    // this session.
+    if (userId) clearSessionPointers(userId)
   }
 
   const resetPassword = async (email: string) => {
