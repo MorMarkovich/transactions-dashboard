@@ -10,7 +10,7 @@ import numpy as np
 from typing import Optional
 from ..utils.validators import detect_header_row, parse_dates, clean_amount
 from ..core.constants import (
-    CHECK_WITHDRAWAL_KEYWORDS, STANDING_ORDER_KEYWORDS,
+    CHECK_WITHDRAWAL_KEYWORDS, STANDING_ORDER_KEYWORDS, DEPOSIT_MARKER,
     KEYWORD_TO_CATEGORY, EXACT_WORD_KEYWORDS, BOUNDED_KEYWORDS,
     AI_CATEGORY, AI_SUBCATEGORY, AI_OVERRIDE_KEYWORDS, SUBCATEGORY_KEYWORDS,
     FOREIGN_EXEMPT_KEYWORDS, map_issuer_category,
@@ -703,8 +703,12 @@ def process_data(df: pd.DataFrame, date_col: str, amount_col: str, desc_col: str
     # category. Shared helper so this pipeline and restore_session never drift.
     apply_unconditional_overrides(result)
 
-    # Reclassify check withdrawals as rent (הוצאות שוטפות / שכר דירה)
+    # Reclassify check withdrawals as rent (הוצאות שוטפות / שכר דירה).
+    # Deposit rows (הפקדת שיקים / הפקדת מזומן) are money paid INTO the
+    # account — never claim them here; the keyword pass maps them to
+    # העברת כספים instead.
     desc_lower = result['תיאור'].str.lower()
+    deposit_mask = desc_lower.str.contains(DEPOSIT_MARKER, na=False, regex=False)
     if 'קטגוריה_משנה' not in result.columns:
         result['קטגוריה_משנה'] = ''
     for keyword in CHECK_WITHDRAWAL_KEYWORDS:
@@ -716,6 +720,7 @@ def process_data(df: pd.DataFrame, date_col: str, amount_col: str, desc_col: str
             mask = desc_lower.str.contains(pattern, na=False, regex=True)
         else:
             mask = desc_lower.str.contains(kw, na=False, regex=False)
+        mask &= ~deposit_mask
         if mask.any():
             result.loc[mask, 'קטגוריה'] = 'הוצאות שוטפות'
             result.loc[mask, 'קטגוריה_משנה'] = 'שכר דירה'

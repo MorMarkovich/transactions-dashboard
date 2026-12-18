@@ -31,6 +31,10 @@ def restore(desc, rules=(), category='שונות', subcategory=''):
     ('EXAMPLE SINGAPORE', 'שונות', ''),
     ('חנות הירקון', 'שונות', ''),
     ('GAP SINGAPORE SG', 'טיסות ותיירות', ''),
+    ('סופר וואש שטיפה אמרי', 'הוצאות משתנות', 'טיפולים רכב'),
+    ('הפקדת מזומן בסניף', 'העברת כספים', ''),
+    ('הפקדת שיקים', 'העברת כספים', ''),
+    ('סופר יהודה', 'אוכל', ''),
 ])
 def test_catalog_accuracy(desc, category, sub):
     _, df = restore(desc)

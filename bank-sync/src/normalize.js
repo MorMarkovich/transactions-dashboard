@@ -347,8 +347,10 @@ export function mergeSnapshots(existing, fresh) {
  * contradicts a current keyword hit is stale (an old catalog version or an
  * old AI guess; mergeSnapshots never overwrites stored fields) and is
  * repaired. Rows the catalog has no opinion on keep their stored category,
- * income rows are never second-guessed, and user rules still win over
- * everything. Returns the number of rows re-categorized.
+ * income rows are never second-guessed (one targeted exception: branch
+ * deposits the old catalog stamped as withdrawals — see staleDeposit),
+ * and user rules still win over everything. Returns the number of rows
+ * re-categorized.
  */
 const FOREIGN_SUFFIX_RE = /(?:^|\s)(?!IL(?:\s|$))[A-Z]{2}\s*$/
 const HEBREW_RE = /[֐-׿]/
@@ -394,9 +396,19 @@ export function refreshMiscCategories(txns, ruleMap) {
     // value would leave them wrong forever. Re-categorize them like שונות.
     const staleExemptTravel = stored === 'טיסות ותיירות'
       && !/[֐-׿]/.test(baseDesc) && isForeignExempt(baseDesc)
+    // Stale-deposit repair: a branch deposit (הפקדת מזומן / הפקדת שיקים) is
+    // money INTO the account, but the old catalog's bare 'מזומן' keyword (and
+    // the check-withdrawal override for cheques) stamped such income rows as
+    // משיכת מזומן / הוצאות שוטפות. Income rows are otherwise never
+    // second-guessed here, so without this targeted repair the stored row
+    // would stay a "withdrawal" forever. Only the deposit forms the catalog
+    // now maps to העברת כספים qualify, and only on credit rows.
+    const staleDeposit = Number(t['סכום']) > 0
+      && (stored === 'משיכת מזומן' || stored === 'הוצאות שוטפות')
+      && baseDesc.includes('הפקד') && (baseDesc.includes('מזומן') || baseDesc.includes('שיק'))
     // Invalid stored categories ('אחר' from early AI runs) are junk — treat
     // them as שונות so the current catalog re-categorizes them.
-    const isMisc = stored === 'שונות' || !VALID_CATEGORIES.has(stored) || staleExemptTravel
+    const isMisc = stored === 'שונות' || !VALID_CATEGORIES.has(stored) || staleExemptTravel || staleDeposit
     const isExpense = Number(t['סכום']) < 0
     if (!isMisc && !isExpense) continue
     // Precedence: catalog > user rules > issuer sector > stored category.
