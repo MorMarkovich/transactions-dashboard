@@ -234,6 +234,11 @@ export default function Dashboard() {
   const [drawerLoading, setDrawerLoading] = useState(false)
   const [drawerError, setDrawerError] = useState(false)
   const drawerReqRef = useRef(0)
+  // Overview response fetched in parallel with the monthly chart (see the
+  // scope effect below). The overview effect consumes it only when the
+  // scope key, month and retry count all match the ones it was fetched
+  // with — otherwise it discards it and fetches exactly as before.
+  const overviewPrefetchRef = useRef<{ key: string, retry: number, promise: Promise<MonthOverviewData> } | null>(null)
   const recoverRef = useRef<(() => Promise<boolean>) | null>(null)
 
   // Load (or reload) the drawer's transaction list for a category, using the
@@ -485,6 +490,29 @@ export default function Dashboard() {
         // The layout validates the account. Only the calendar gates the widgets.
         const sid = await transactionsApi.scopeSession(sessionId, selectedOwner, signal, category, subcategories)
         if (signal.aborted) return
+        // With no filters active, scopeSession short-circuits to the base
+        // session (sid === sessionId), so the overview for the remembered
+        // month can be fetched NOW, in parallel with the monthly chart,
+        // instead of waiting behind it. defaultMonth() resolves to that
+        // same remembered month whenever it exists in the chart data, so
+        // the overview effect below usually consumes this response as-is;
+        // when the resolved month differs (or anything else changed) the
+        // key/retry check there rejects it and fetches as before.
+        if (sid === sessionId) {
+          const candidate = preferredMonth.current
+          if (candidate) {
+            const promise = transactionsApi.getMonthOverview(sid, candidate, dateType, signal)
+            // The overview effect awaits this same promise when it
+            // consumes it; this branch only keeps a never-consumed
+            // rejection from surfacing as an unhandled rejection.
+            promise.catch(() => {})
+            overviewPrefetchRef.current = {
+              key: JSON.stringify([scopeKey, candidate]),
+              retry: overviewRetry,
+              promise,
+            }
+          }
+        }
         const monthly = await transactionsApi.getMonthlyChartV2(sid, dateType, signal, true)
         if (signal.aborted) return
         setMonthlyData(monthly)
@@ -519,7 +547,20 @@ export default function Dashboard() {
       setMonthOverview(null)
       setMonthOverviewError(null)
       try {
-        const data = await transactionsApi.getMonthOverview(scopedSessionId, selectedMonth, dateType, controller.signal)
+        // Consume the parallel prefetch only when it was fetched for this
+        // exact scope, month and retry count — then it is the identical
+        // request this effect would have made (same session: the prefetch
+        // only exists when the scope resolved to the base session, which
+        // is what scopedSessionId holds here). Any mismatch falls through
+        // to the regular fetch.
+        const prefetched = overviewPrefetchRef.current
+        const usePrefetch = prefetched && prefetched.key === periodKey && prefetched.retry === overviewRetry
+          ? prefetched
+          : null
+        if (usePrefetch) overviewPrefetchRef.current = null
+        const data = usePrefetch
+          ? await usePrefetch.promise
+          : await transactionsApi.getMonthOverview(scopedSessionId, selectedMonth, dateType, controller.signal)
         if (!controller.signal.aborted) setMonthOverview(data)
       } catch (err) {
         if (!controller.signal.aborted) {

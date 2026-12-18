@@ -8,6 +8,7 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, FileResponse
 from fastapi.middleware.cors import CORSMiddleware
+from starlette.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 from .api.routes import router
 
@@ -26,6 +27,16 @@ app = FastAPI(
     redoc_url=None if _is_render else "/redoc",
     openapi_url=None if _is_render else "/openapi.json",
 )
+
+# Compress API JSON (and the SPA bundle) on the way out. Registered FIRST so
+# it stays the innermost user middleware: Starlette wraps later registrations
+# around earlier ones, so the @app.middleware("http") handler below still runs
+# around it and sets its headers (including Cache-Control: no-store on /api)
+# on the compressed response, while gzip itself sees each response with its
+# original Content-Length — which is what makes minimum_size effective
+# (the http middleware re-streams responses and drops Content-Length).
+# Responses that already carry a Content-Encoding pass through untouched.
+app.add_middleware(GZipMiddleware, minimum_size=1000)
 
 # Global exception handler
 @app.exception_handler(Exception)
@@ -111,6 +122,7 @@ app.add_middleware(
     allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
     allow_headers=["Authorization", "Content-Type"],
 )
+
 
 # API routes (registered first so /api/* always takes priority)
 app.include_router(router, prefix="/api")

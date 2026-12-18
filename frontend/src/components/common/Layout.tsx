@@ -207,6 +207,8 @@ export default function Layout({ children }: LayoutProps) {
   // Background-AI progress pill: null = hidden.
   const [aiStatus, setAiStatus] = useState<{ label: string; done?: boolean } | null>(null)
   const aiPollRef = useRef<ReturnType<typeof setInterval> | null>(null)
+  // Cancels a scheduled-but-not-yet-started AI chain run (see scheduleAiChain).
+  const aiChainCancelRef = useRef<(() => void) | null>(null)
   // Block rendering children until a stale session_id is verified/restored
   const [sessionValidating, setSessionValidating] = useState(() => {
     return true
@@ -317,9 +319,11 @@ export default function Layout({ children }: LayoutProps) {
             navigateWithSession(response.session_id)
             // The slow AI fallback (Claude + web search) runs in the
             // background — restore no longer waits for it, so the app paints
-            // immediately. Resolved merchants are persisted as rules so each
+            // immediately. It is scheduled (not started) here so it never
+            // competes with the first widget loads for the backend worker.
+            // Resolved merchants are persisted as rules so each
             // is identified once, and open pages are told to refetch.
-            if (AUTO_AI_ENABLED) runAiChain(response.session_id, user.id)
+            if (AUTO_AI_ENABLED) scheduleAiChain(response.session_id, user.id)
           }
         })
         .catch((err: unknown): void | Promise<void> => {
@@ -490,9 +494,38 @@ export default function Layout({ children }: LayoutProps) {
     }
   }, [])
 
-  // Clear the poller on unmount.
+  // Start the AI chain only once the first paint has settled: an idle
+  // callback when the browser offers one, with a plain timer as both the
+  // fallback for browsers without it and a guarantee the chain still runs
+  // on a busy page. Whichever fires first starts the chain (exactly once)
+  // and cancels the other. Scheduling again (a newer restore) replaces a
+  // run that hasn't started yet; a chain already running is never touched.
+  const scheduleAiChain = useCallback((sessionId: string, userId: string) => {
+    aiChainCancelRef.current?.()
+    let idleId: number | undefined
+    let started = false
+    const start = () => {
+      if (started) return
+      started = true
+      aiChainCancelRef.current = null
+      if (idleId !== undefined) window.cancelIdleCallback(idleId)
+      if (timerId !== undefined) window.clearTimeout(timerId)
+      void runAiChain(sessionId, userId)
+    }
+    const timerId = window.setTimeout(start, 4000)
+    if (typeof window.requestIdleCallback === 'function') {
+      idleId = window.requestIdleCallback(start, { timeout: 2000 })
+    }
+    aiChainCancelRef.current = () => {
+      if (idleId !== undefined) window.cancelIdleCallback(idleId)
+      if (timerId !== undefined) window.clearTimeout(timerId)
+    }
+  }, [runAiChain])
+
+  // Clear the poller (and any not-yet-started AI chain) on unmount.
   useEffect(() => () => {
     if (aiPollRef.current) clearInterval(aiPollRef.current)
+    aiChainCancelRef.current?.()
   }, [])
 
   const toggleSidebar = useCallback(() => {
