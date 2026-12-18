@@ -194,3 +194,46 @@ test('mergeSnapshots backfills the suffix onto a stored row that lacks it', () =
   assert.equal(merged.length, 1)
   assert.equal(merged[0]['ארבע ספרות אחרונות'], '2478')
 })
+
+test('mergeSnapshots stamps the account suffix onto stored rows the scrape does not reproduce', () => {
+  // Shelly's December cycle: every scraped row came back stamped '9688',
+  // but the cycle also holds a stored row the feed does not reproduce (an
+  // imported statement row — the ₪39.90 grocery charge). It matched no
+  // fresh row, so the pairwise backfill never reached it and its missing
+  // suffix vetoed the whole cycle's label in the statement view. The
+  // account's unanimous fresh suffix must reach it; a stored row from an
+  // older cycle this run did not scrape stays untouched.
+  const shelly = { '_provider': 'isracard', '_source_file': 'ישראכרט (שלי)',
+    '_owner': 'שלי', '_is_bank_row': false }
+  const matchedStored = { ...shelly, 'תאריך': '2026-11-20', 'סכום': -350,
+    'תיאור': 'סופר', 'תאריך_חיוב': '2026-12-02' }
+  const orphan = { ...shelly, 'תאריך': '2026-11-12', 'סכום': -39.90,
+    'תיאור': 'מחסני השוק- ז\'בוטינס', 'תאריך_חיוב': '2026-12-02' }
+  const oldCycle = { ...shelly, 'תאריך': '2026-08-15', 'סכום': -80,
+    'תיאור': 'חנות ישנה', 'תאריך_חיוב': '2026-09-02' }
+  const fresh = [{ ...matchedStored, 'ארבע ספרות אחרונות': '9688' }]
+  const { merged, added } = mergeSnapshots([matchedStored, orphan, oldCycle], fresh)
+  assert.equal(added, 0)
+  assert.equal(merged.length, 3)
+  const byDesc = Object.fromEntries(merged.map((t) => [t['תיאור'], t]))
+  assert.equal(byDesc['סופר']['ארבע ספרות אחרונות'], '9688')
+  assert.equal(byDesc['מחסני השוק- ז\'בוטינס']['ארבע ספרות אחרונות'], '9688')
+  assert.equal(byDesc['חנות ישנה']['ארבע ספרות אחרונות'], undefined)
+})
+
+test('mergeSnapshots inherits no suffix when one source file serves two cards', () => {
+  // A login returning two cards flattens both into one source file. The
+  // fresh suffixes disagree, so nothing may be inherited: the stored
+  // suffix-less row might belong to either card, and its cycle must stay
+  // unlabeled rather than guess.
+  const base = { '_provider': 'isracard', '_source_file': 'ישראכרט (שלי)',
+    '_owner': 'שלי', '_is_bank_row': false, 'תאריך_חיוב': '2026-12-02' }
+  const orphan = { ...base, 'תאריך': '2026-11-12', 'סכום': -39.90, 'תיאור': 'מחסני השוק' }
+  const fresh = [
+    { ...base, 'תאריך': '2026-11-20', 'סכום': -350, 'תיאור': 'סופר', 'ארבע ספרות אחרונות': '9688' },
+    { ...base, 'תאריך': '2026-11-21', 'סכום': -120, 'תיאור': 'דלק', 'ארבע ספרות אחרונות': '1111' },
+  ]
+  const { merged } = mergeSnapshots([orphan], fresh)
+  const row = merged.find((t) => t['תיאור'] === 'מחסני השוק')
+  assert.equal(row['ארבע ספרות אחרונות'], undefined)
+})

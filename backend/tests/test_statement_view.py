@@ -104,6 +104,45 @@ def test_cycle_suffix_label_survives_real_stored_formats_and_missing_rows():
             _remove_session(sid)
 
 
+def test_shelly_december_cycle_labels_once_every_row_carries_her_suffix():
+    # Shelly's real December 2026 cycle shape (billing 02/12): after the
+    # bank-sync account-suffix inheritance, every row — including the
+    # imported ₪39.90 grocery row the scraper feed does not reproduce —
+    # carries '9688', so the cycle labels. The same shape with that row
+    # still suffix-less stays unlabeled (it may be another card's), and a
+    # genuinely mixed-suffix group stays unlabeled too.
+    def shelly(amount, merchant, **extra):
+        fields = {'_owner': 'שלי', 'תאריך': '2026-11-20',
+                  'תאריך_חיוב': '2026-12-02', 'ארבע ספרות אחרונות': '9688'}
+        fields.update(extra)
+        return row(amount, merchant, **fields)
+    orphan = shelly(-39.90, 'מחסני השוק- ז\'בוטינס', תאריך='2026-11-12')
+    stamped = [shelly(-350, 'סופר'), orphan, shelly(1800, 'זיכוי')]
+    unstamped_orphan = dict(orphan)
+    del unstamped_orphan['ארבע ספרות אחרונות']
+    unstamped = [shelly(-350, 'סופר'), unstamped_orphan, shelly(1800, 'זיכוי')]
+    mixed = [row(-10, 'Card one', _owner='C', **{'ארבע ספרות אחרונות': '9688'}),
+             row(-20, 'Card two', _owner='C', **{'ארבע ספרות אחרונות': '1111'})]
+    with TestClient(app) as c:
+        for rows, expected in [(stamped, '9688'), (unstamped, None)]:
+            sid = c.post('/api/restore-session', json={'transactions': rows}).json()['session_id']
+            try:
+                result = c.get('/api/card-statements', params={'sessionId': sid}).json()
+                assert len(result['cycles']) == 1
+                cycle = result['cycles'][0]
+                assert cycle['owner'] == 'שלי' and cycle['billing_date'] == '2026-12-02'
+                assert cycle['card'] is None and cycle['last_four'] == expected
+                assert cycle['charges_cents'] == 38990 and cycle['credits_cents'] == 180000
+            finally:
+                _remove_session(sid)
+        sid = c.post('/api/restore-session', json={'transactions': mixed}).json()['session_id']
+        try:
+            result = c.get('/api/card-statements', params={'sessionId': sid}).json()
+            assert result['cycles'][0]['last_four'] is None
+        finally:
+            _remove_session(sid)
+
+
 def test_cycle_suffix_label_survives_float_widened_suffix_column():
     # When every stored suffix is a JSON number or absent, pandas widens
     # the column to float: 2478 arrives as 2478.0 and must still label.

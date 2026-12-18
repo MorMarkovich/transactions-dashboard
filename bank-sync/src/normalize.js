@@ -306,6 +306,36 @@ export function mergeSnapshots(existing, fresh) {
     merged.push(t)
     added++
   }
+  // Account-suffix inheritance. The last-four is an ACCOUNT attribute: the
+  // scraper reports one card number per account and normalizeTxn stamps it
+  // on that account's rows. A stored row the current scrape does not
+  // reproduce (an imported statement row, or one whose feed form changed)
+  // is therefore never matched above and never backfilled — it keeps no
+  // suffix, and the dashboard's statement view then refuses to label the
+  // whole cycle (a suffix-less row may be another card's). When this run's
+  // fresh rows for a source file unanimously carry ONE suffix, stamp it
+  // onto the source's stored card rows in the billing cycles this run
+  // actually scraped. Two distinct fresh suffixes under one source file
+  // mean the login serves several cards: inherit nothing, so a genuinely
+  // mixed group stays unlabeled. Existing suffixes are never overwritten.
+  const freshBySource = new Map()
+  for (const t of fresh) {
+    if (t['_is_bank_row'] === true || isMissing(t['ארבע ספרות אחרונות'])) continue
+    const key = t['_source_file']
+    if (isMissing(key)) continue
+    if (!freshBySource.has(key)) freshBySource.set(key, { suffixes: new Set(), cycles: new Set() })
+    const entry = freshBySource.get(key)
+    entry.suffixes.add(t['ארבע ספרות אחרונות'])
+    if (!isMissing(t['תאריך_חיוב'])) entry.cycles.add(canonicalTxnDate(t['תאריך_חיוב']))
+  }
+  for (const t of merged) {
+    if (t['_is_bank_row'] === true || !isMissing(t['ארבע ספרות אחרונות'])) continue
+    const entry = freshBySource.get(t['_source_file'])
+    if (!entry || entry.suffixes.size !== 1) continue
+    if (isMissing(t['תאריך_חיוב']) || !entry.cycles.has(canonicalTxnDate(t['תאריך_חיוב']))) continue
+    t['ארבע ספרות אחרונות'] = [...entry.suffixes][0]
+    enriched++
+  }
   merged.forEach((t, i) => { t.id = i })
   return { merged, added, enriched, removed }
 }
