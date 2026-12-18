@@ -25,6 +25,45 @@ export function detectOwner(description, accountOwner, ownerKeywords = DEFAULT_O
   return JOINT
 }
 
+// Categorize/attribute on the clean merchant name (installment suffix
+// stripped), matching how normalize.js attributes the row at scrape time.
+function baseDescription(desc) {
+  return String(desc || '').replace(/\s*\(תשלום \d+\/\d+\)\s*$/, '').trim()
+}
+
+// Find the registry account a stored row came from (used by `npm run retag`).
+// A row belongs to a registry account ONLY when its stored _source_file is
+// exactly that account's label — the label normalizeTxn stamps at scrape
+// time, so this is precisely the set of rows a fresh sync would attribute to
+// that account.
+//
+// Matching by provider instead was a regression: the registry holds ONE
+// Discount account, so every Discount-sourced row — including the legacy
+// 'בנק דיסקונט' rows of the joint account, whose salaries are split by
+// name — resolved to it and was stamped with its personal owner; rows whose
+// provider is not registered at all (MAX, manual imports) fell through to
+// bare keyword detection and mostly landed on משותף. Sync never does this to
+// stored rows (mergeSnapshots backfills missing fields only, and _owner is
+// part of a row's source identity), so retag must not either.
+export function resolveAccount(txn, accounts) {
+  return (accounts || []).find((a) => a.label && a.label === txn['_source_file']) || null
+}
+
+// Re-attribute owners in place, mirroring normalizeTxn for registry-mapped
+// rows (personal account → its owner; joint → name-detected). Rows whose
+// source file is not in the registry keep their stored _owner untouched.
+// Returns how many rows changed.
+export function retagOwners(txns, accounts, ownerKeywords) {
+  let changed = 0
+  for (const t of txns) {
+    const acct = resolveAccount(t, accounts)
+    if (!acct) continue
+    const newOwner = detectOwner(baseDescription(t['תיאור']), acct.owner, ownerKeywords)
+    if (t['_owner'] !== newOwner) { t['_owner'] = newOwner; changed++ }
+  }
+  return changed
+}
+
 // Parse OWNER_KEYWORDS env (JSON like {"מור":["mor"],"שלי":["shelly"]}).
 export function parseOwnerKeywords(raw) {
   if (!raw) return DEFAULT_OWNER_KEYWORDS
