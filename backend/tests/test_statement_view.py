@@ -45,8 +45,11 @@ def test_card_cycles_separate_owner_source_and_period_and_preserve_unknowns():
 
 
 def test_unidentified_cycle_suffix_label_requires_unanimous_suffix():
-    # No stable source ID at all: a unanimous suffix column labels the group,
-    # a split suffix leaves it unlabeled, and grouping never splits by suffix.
+    # No stable source ID at all: the cycle key carries each row's
+    # normalized suffix, so an unidentified cycle splits per card and each
+    # split group is unanimous by construction and labels itself. Two cards
+    # billed in the same cycle therefore yield two labeled groups instead of
+    # one mixed group no card could claim.
     rows = [row(-10, 'One card', **{'ארבע ספרות אחרונות': '2478'}),
             row(-20, 'Same card', **{'ארבע ספרות אחרונות': '2478'}),
             row(-30, 'Other owner', _owner='B', **{'ארבע ספרות אחרונות': '9688'}),
@@ -56,12 +59,21 @@ def test_unidentified_cycle_suffix_label_requires_unanimous_suffix():
         sid = c.post('/api/restore-session', json={'transactions': rows}).json()['session_id']
         try:
             result = c.get('/api/card-statements', params={'sessionId': sid}).json()
-            by_owner = {cycle['owner']: cycle for cycle in result['cycles']}
-            assert by_owner['A']['card'] is None and by_owner['A']['last_four'] == '2478'
-            assert by_owner['A']['charges_cents'] == 3000
-            assert by_owner['B']['last_four'] == '9688'
-            assert by_owner['C']['card'] is None and by_owner['C']['last_four'] is None
-            assert by_owner['C']['charges_cents'] == 9000
+            by_owner = {}
+            for cycle in result['cycles']:
+                by_owner.setdefault(cycle['owner'], []).append(cycle)
+            assert len(by_owner['A']) == 1
+            assert by_owner['A'][0]['card'] is None and by_owner['A'][0]['last_four'] == '2478'
+            assert by_owner['A'][0]['charges_cents'] == 3000
+            assert len(by_owner['B']) == 1 and by_owner['B'][0]['last_four'] == '9688'
+            # Owner C's two cards split into one labeled group per suffix;
+            # no amount is lost or double-counted by the split.
+            c_by_suffix = {cycle['last_four']: cycle for cycle in by_owner['C']}
+            assert set(c_by_suffix) == {'1111', '2222'}
+            assert all(cycle['card'] is None for cycle in by_owner['C'])
+            assert c_by_suffix['1111']['charges_cents'] == 4000
+            assert c_by_suffix['2222']['charges_cents'] == 5000
+            assert sum(cycle['charges_cents'] for cycle in by_owner['C']) == 9000
         finally:
             _remove_session(sid)
 
@@ -71,9 +83,10 @@ def test_cycle_suffix_label_survives_real_stored_formats_and_missing_rows():
     # string of digits, legacy rows may carry a JSON number (which pandas
     # widens to a float — 2478.0 — as soon as any row in the column is
     # missing) or a masked string, and many rows carry no suffix at all.
-    # An unidentified cycle is labeled only when every row carries the same
-    # suffix: a missing row may be another card's, so it vetoes the label,
-    # and conflicting suffixes stay unlabeled too.
+    # Grouping keys on the NORMALIZED suffix, so every stored format of the
+    # same card lands in one group and labels it; a suffix-less row forms
+    # its own unlabeled group (it may be another card's) instead of vetoing
+    # the labeled rows, and conflicting suffixes split per card.
     numeric = row(-10, 'Numeric suffix', **{'ארבע ספרות אחרונות': 2478})
     numeric_two = row(-20, 'Numeric suffix two', **{'ארבע ספרות אחרונות': '2478'})
     missing = row(-25, 'No suffix stored', _owner='D')
@@ -90,16 +103,31 @@ def test_cycle_suffix_label_survives_real_stored_formats_and_missing_rows():
         sid = c.post('/api/restore-session', json={'transactions': rows}).json()['session_id']
         try:
             result = c.get('/api/card-statements', params={'sessionId': sid}).json()
-            by_owner = {cycle['owner']: cycle for cycle in result['cycles']}
-            assert by_owner['A']['last_four'] == '2478'
-            assert by_owner['A']['charges_cents'] == 3000
-            assert by_owner['B']['last_four'] == '9688'
-            assert by_owner['C']['last_four'] is None
-            assert by_owner['D']['last_four'] is None
-            # One suffixed row + one without: the total may mix cards, so
-            # no label even though the known rows agree.
-            assert by_owner['E']['last_four'] is None
-            assert by_owner['E']['charges_cents'] == 2000
+            by_owner = {}
+            for cycle in result['cycles']:
+                by_owner.setdefault(cycle['owner'], []).append(cycle)
+            # Numeric and string forms of 2478 normalize into one group.
+            assert len(by_owner['A']) == 1
+            assert by_owner['A'][0]['last_four'] == '2478'
+            assert by_owner['A'][0]['charges_cents'] == 3000
+            assert len(by_owner['B']) == 1 and by_owner['B'][0]['last_four'] == '9688'
+            # Conflicting suffixes split into one labeled group per card.
+            c_by_suffix = {cycle['last_four']: cycle for cycle in by_owner['C']}
+            assert set(c_by_suffix) == {'2478', '1111'}
+            assert c_by_suffix['2478']['charges_cents'] == 4000
+            assert c_by_suffix['1111']['charges_cents'] == 5000
+            assert sum(cycle['charges_cents'] for cycle in by_owner['C']) == 9000
+            # An owner whose rows all lack a suffix keeps one unlabeled group.
+            assert len(by_owner['D']) == 1 and by_owner['D'][0]['last_four'] is None
+            assert by_owner['D'][0]['charges_cents'] == 2500
+            # One suffixed row + one without: the suffixed row labels its
+            # own group; the suffix-less row stands alone, unlabeled, and
+            # the combined total is preserved.
+            e_by_suffix = {cycle['last_four']: cycle for cycle in by_owner['E']}
+            assert set(e_by_suffix) == {'2478', None}
+            assert e_by_suffix['2478']['charges_cents'] == 1500
+            assert e_by_suffix[None]['charges_cents'] == 500
+            assert sum(cycle['charges_cents'] for cycle in by_owner['E']) == 2000
         finally:
             _remove_session(sid)
 
@@ -108,9 +136,11 @@ def test_shelly_december_cycle_labels_once_every_row_carries_her_suffix():
     # Shelly's real December 2026 cycle shape (billing 02/12): after the
     # bank-sync account-suffix inheritance, every row — including the
     # imported ₪39.90 grocery row the scraper feed does not reproduce —
-    # carries '9688', so the cycle labels. The same shape with that row
-    # still suffix-less stays unlabeled (it may be another card's), and a
-    # genuinely mixed-suffix group stays unlabeled too.
+    # carries '9688', so the cycle is a single group labeled 9688. The same
+    # shape with that row still suffix-less no longer loses the label: the
+    # stamped rows form their own 9688 group, and the orphan — which may be
+    # another card's — stands in its own unlabeled group. A genuinely
+    # mixed-suffix cycle likewise splits into one labeled group per card.
     def shelly(amount, merchant, **extra):
         fields = {'_owner': 'שלי', 'תאריך': '2026-11-20',
                   'תאריך_חיוב': '2026-12-02', 'ארבע ספרות אחרונות': '9688'}
@@ -124,21 +154,42 @@ def test_shelly_december_cycle_labels_once_every_row_carries_her_suffix():
     mixed = [row(-10, 'Card one', _owner='C', **{'ארבע ספרות אחרונות': '9688'}),
              row(-20, 'Card two', _owner='C', **{'ארבע ספרות אחרונות': '1111'})]
     with TestClient(app) as c:
-        for rows, expected in [(stamped, '9688'), (unstamped, None)]:
-            sid = c.post('/api/restore-session', json={'transactions': rows}).json()['session_id']
-            try:
-                result = c.get('/api/card-statements', params={'sessionId': sid}).json()
-                assert len(result['cycles']) == 1
-                cycle = result['cycles'][0]
-                assert cycle['owner'] == 'שלי' and cycle['billing_date'] == '2026-12-02'
-                assert cycle['card'] is None and cycle['last_four'] == expected
-                assert cycle['charges_cents'] == 38990 and cycle['credits_cents'] == 180000
-            finally:
-                _remove_session(sid)
+        sid = c.post('/api/restore-session', json={'transactions': stamped}).json()['session_id']
+        try:
+            result = c.get('/api/card-statements', params={'sessionId': sid}).json()
+            assert len(result['cycles']) == 1
+            cycle = result['cycles'][0]
+            assert cycle['owner'] == 'שלי' and cycle['billing_date'] == '2026-12-02'
+            assert cycle['card'] is None and cycle['last_four'] == '9688'
+            assert cycle['charges_cents'] == 38990 and cycle['credits_cents'] == 180000
+        finally:
+            _remove_session(sid)
+        sid = c.post('/api/restore-session', json={'transactions': unstamped}).json()['session_id']
+        try:
+            result = c.get('/api/card-statements', params={'sessionId': sid}).json()
+            assert len(result['cycles']) == 2
+            by_suffix = {cycle['last_four']: cycle for cycle in result['cycles']}
+            main = by_suffix['9688']
+            assert main['owner'] == 'שלי' and main['billing_date'] == '2026-12-02'
+            assert main['card'] is None
+            assert main['charges_cents'] == 35000 and main['credits_cents'] == 180000
+            orphan_group = by_suffix[None]
+            assert orphan_group['card'] is None and len(orphan_group['rows']) == 1
+            assert orphan_group['charges_cents'] == 3990
+            assert orphan_group['rows'][0]['merchant'] == 'מחסני השוק- ז\'בוטינס'
+            # No amount is lost or double-counted by the split.
+            assert sum(cycle['charges_cents'] for cycle in result['cycles']) == 38990
+            assert sum(cycle['credits_cents'] for cycle in result['cycles']) == 180000
+        finally:
+            _remove_session(sid)
         sid = c.post('/api/restore-session', json={'transactions': mixed}).json()['session_id']
         try:
             result = c.get('/api/card-statements', params={'sessionId': sid}).json()
-            assert result['cycles'][0]['last_four'] is None
+            assert len(result['cycles']) == 2
+            assert result['cycles'][0]['last_four'] == '9688'
+            assert result['cycles'][0]['charges_cents'] == 1000
+            assert result['cycles'][1]['last_four'] == '1111'
+            assert result['cycles'][1]['charges_cents'] == 2000
         finally:
             _remove_session(sid)
 
@@ -165,6 +216,83 @@ def test_cycle_suffix_label_survives_float_widened_suffix_column():
             assert by_owner['A']['last_four'] == '2478'
             assert by_owner['B']['last_four'] == '9688'
             assert by_owner['C']['last_four'] is None
+        finally:
+            _remove_session(sid)
+
+
+def test_unidentified_cycle_splits_by_suffix_so_each_real_card_labels():
+    # Shelly's real December 2026 cycle (billing 02/12, no stable source ID):
+    # 47 rows carry her card's suffix 9688 and one genuine ₪39.90 grocery
+    # charge was made on a second card, suffix 7934. Grouping by suffix
+    # yields one group per card, each labeled by its own suffix, instead of
+    # a single mixed group the minority card vetoes into "ללא מזהה כרטיס".
+    def shelly(amount, merchant, suffix, **extra):
+        fields = {'_owner': 'שלי', 'תאריך': '2026-11-20',
+                  'תאריך_חיוב': '2026-12-02', 'ארבע ספרות אחרונות': suffix}
+        fields.update(extra)
+        return row(amount, merchant, **fields)
+    rows = [shelly(-100, f'Charge {n}', '9688') for n in range(47)]
+    rows.append(shelly(-39.90, 'מחסני השוק- ז\'בוטינס', '7934', תאריך='2026-11-12'))
+    with TestClient(app) as c:
+        sid = c.post('/api/restore-session', json={'transactions': rows}).json()['session_id']
+        try:
+            result = c.get('/api/card-statements', params={'sessionId': sid}).json()
+            assert len(result['cycles']) == 2
+            by_suffix = {cycle['last_four']: cycle for cycle in result['cycles']}
+            main = by_suffix['9688']
+            assert main['card'] is None and main['owner'] == 'שלי'
+            assert main['billing_date'] == '2026-12-02'
+            assert len(main['rows']) == 47 and main['charges_cents'] == 470000
+            second = by_suffix['7934']
+            assert second['card'] is None and len(second['rows']) == 1
+            assert second['charges_cents'] == 3990
+            assert second['rows'][0]['merchant'] == 'מחסני השוק- ז\'בוטינס'
+            # No amount is lost or double-counted by the split.
+            assert sum(cycle['charges_cents'] for cycle in result['cycles']) == 473990
+        finally:
+            _remove_session(sid)
+
+
+def test_unidentified_uniform_suffix_cycle_stays_one_labeled_group():
+    rows = [row(-10, 'One', **{'ארבע ספרות אחרונות': '2478'}),
+            row(-20, 'Two', **{'ארבע ספרות אחרונות': '2478'}),
+            row(5, 'Refund', **{'ארבע ספרות אחרונות': '2478'})]
+    with TestClient(app) as c:
+        sid = c.post('/api/restore-session', json={'transactions': rows}).json()['session_id']
+        try:
+            result = c.get('/api/card-statements', params={'sessionId': sid}).json()
+            assert len(result['cycles']) == 1
+            cycle = result['cycles'][0]
+            assert cycle['card'] is None and cycle['last_four'] == '2478'
+            assert cycle['charges_cents'] == 3000 and cycle['credits_cents'] == 500
+            assert len(cycle['rows']) == 3
+        finally:
+            _remove_session(sid)
+
+
+def test_unidentified_cycle_suffixless_rows_form_their_own_unlabeled_group():
+    # Rows with a suffix label their own group; rows without one form a
+    # separate group that stays unlabeled instead of vetoing the label of
+    # the group they do not belong to.
+    def bare(amount, merchant, **extra):
+        r = row(amount, merchant, **extra)
+        if 'ארבע ספרות אחרונות' not in extra:
+            del r['ארבע ספרות אחרונות']
+        return r
+    rows = [bare(-10, 'Suffixed one', **{'ארבע ספרות אחרונות': '9688'}),
+            bare(-20, 'Suffixed two', **{'ארבע ספרות אחרונות': '9688'}),
+            bare(-30, 'No suffix one'),
+            bare(-40, 'No suffix two')]
+    with TestClient(app) as c:
+        sid = c.post('/api/restore-session', json={'transactions': rows}).json()['session_id']
+        try:
+            result = c.get('/api/card-statements', params={'sessionId': sid}).json()
+            assert len(result['cycles']) == 2
+            labeled = [cycle for cycle in result['cycles'] if cycle['last_four'] == '9688']
+            unlabeled = [cycle for cycle in result['cycles'] if cycle['last_four'] is None]
+            assert len(labeled) == 1 and len(unlabeled) == 1
+            assert labeled[0]['charges_cents'] == 3000 and len(labeled[0]['rows']) == 2
+            assert unlabeled[0]['charges_cents'] == 7000 and len(unlabeled[0]['rows']) == 2
         finally:
             _remove_session(sid)
 
