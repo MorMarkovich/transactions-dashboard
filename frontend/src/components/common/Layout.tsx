@@ -503,7 +503,6 @@ export default function Layout({ children }: LayoutProps) {
   const scheduleAiChain = useCallback((sessionId: string, userId: string) => {
     aiChainCancelRef.current?.()
     let idleId: number | undefined
-    let timerId: number | undefined
     let started = false
     const start = () => {
       if (started) return
@@ -513,7 +512,7 @@ export default function Layout({ children }: LayoutProps) {
       if (timerId !== undefined) window.clearTimeout(timerId)
       void runAiChain(sessionId, userId)
     }
-    timerId = window.setTimeout(start, 4000)
+    const timerId = window.setTimeout(start, 4000)
     if (typeof window.requestIdleCallback === 'function') {
       idleId = window.requestIdleCallback(start, { timeout: 2000 })
     }
