@@ -5,7 +5,7 @@ import type { ReactNode } from 'react'
 const signUp = vi.fn()
 const resetPasswordForEmail = vi.fn()
 const updateUser = vi.fn()
-const getSession = vi.fn((..._args: unknown[]) => Promise.resolve({ data: { session: null } }))
+const getSession = vi.fn(() => Promise.resolve({ data: { session: null } }))
 const authSignOut = vi.fn()
 vi.mock('./supabase', () => ({
   supabase: {
