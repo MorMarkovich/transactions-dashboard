@@ -97,7 +97,11 @@ async function runSyncUnlocked(log = () => {}, { fresh = false, onProgress = () 
       log(`סורק ${acct.label || acct.key}…`)
       const collected = await scrapeAccountWithPending({account:acct,credentials,client:supabase,userId,options:{
         monthsBack: config.monthsBack,
-        showBrowser: config.showBrowser,
+        // Discount's login blocks headless browsers (serve sync fails with
+        // BANK_SCRAPE_FAILED; a visible browser succeeds — verified
+        // 2026-12-29), so Discount is always scraped with a visible browser.
+        // Other providers follow the global SHOW_BROWSER setting.
+        showBrowser: config.showBrowser || acct.provider === 'discount',
         executablePath: config.chromePath,
         keepBrowserOpen: config.keepBrowserOpen,
         timeout: config.scrapeTimeout,
